@@ -50,7 +50,7 @@ const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147
 const pick = a => a[Math.floor(rnd() * a.length)];
 
 const W = innerWidth, H = innerHeight;
-const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(devicePixelRatio); renderer.setSize(W, H);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -796,12 +796,12 @@ function dhakaBuilding(x, z, w, d, h, side, o = {}) {
   const fm = facMat(fi, w, up, tint), sm = facMat(fi, d, up, tint), roofM = M('#8a857c', { roughness: .95 });
   const b = new THREE.Mesh(new THREE.BoxGeometry(w, up, d), [sm, sm, roofM, roofM, fm, fm]); b.position.y = 4.2 + up / 2; b.castShadow = b.receiveShadow = true; g.add(b);
   // ground floor: row of real recessed shops (3D shelves + goods)
-  if (!o.noShop) { shopRow(g, w, d, o); if (rnd() < .5) bench(g, (rnd() - .5) * (w - 3), d / 2 + 1.0, 0, 1.8 + rnd()); }
+  if (!o.noShop) { shopRow(g, w, d, { ...o, coreMat: o.coreMat || facMat(fi, d, 4.2, tint) }); if (rnd() < .5) bench(g, (rnd() - .5) * (w - 3), d / 2 + 1.0, 0, 1.8 + rnd()); }
   // banners on the facade
   const nb = o.banners ?? (1 + Math.floor(rnd() * 2));
-  for (let i = 0; i < nb; i++) { const [t, bg, fg] = pick(banners); const bw = Math.min(w * .8, 6 + rnd() * 5); const tx = textTex(t, bg, fg, 1024, 220, 86); const p = new THREE.Mesh(new THREE.PlaneGeometry(bw, bw * .215), new THREE.MeshStandardMaterial({ map: tx, roughness: .7 })); p.position.set((rnd() - .5) * (w - bw) * .9, 5.4 + i * 2.6 + rnd() * .6, d / 2 + .08); g.add(p); }
+  for (let i = 0; i < nb; i++) { const [t, bg, fg] = pick(banners); const bw = Math.min(w * .8, 6 + rnd() * 5); const tx = textTex(t, bg, fg, 1024, 220, 86); const p = new THREE.Mesh(new THREE.PlaneGeometry(bw, bw * .215), new THREE.MeshStandardMaterial({ map: tx, roughness: .7 })); const bh = bw * .215; p.position.set((rnd() - .5) * (w - bw) * .9, 5.6 + bh / 2 + i * (bh + .7) + rnd() * .4, d / 2 + .45); g.add(p); }
   // AC units + roof water tank + parapet
-  for (let i = 0; i < 3 + rnd() * 4; i++) box(.8, .55, .35, M('#d8d8d0'), (rnd() - .5) * w * .8, 6 + rnd() * (up - 3), d / 2 + .2, g);
+  for (let i = 0; i < 3 + rnd() * 4; i++) { const ay = 4.2 + 2 * 3.4 + rnd() * Math.max(.5, up - 2 * 3.4 - 2.5); if (ay < h - 1.5) box(.8, .55, .35, M('#d8d8d0'), (rnd() - .5) * w * .8, ay, d / 2 + .18, g); }
   box(w, 1, .2, M('#9a948a'), 0, h + .5, d / 2 - .1, g);
   cyl(.8, .8, 1.6, M('#1a1a1a', { roughness: .6 }), (rnd() - .5) * w * .5, h + .8, 0, g, 14);
   if (rnd() < .5) { const rod = M('#555'); for (let i = 0; i < 6; i++) box(.05, 2.2, .05, rod, -w / 2 + .5 + i * 1.2, h + 1.1, -d / 2 + 1, g); }
@@ -1020,7 +1020,7 @@ function shopRow(g, w, d, o = {}) {
   const items = new THREE.InstancedMesh(itemG, new THREE.MeshStandardMaterial({ roughness: .4, metalness: .15 }), n * 160); let k = 0;
   const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), col = new THREE.Color();
   const add = (x, y, z, sx, sy, sz, c) => { if (k >= n * 160) return; ps.set(x, y, z); sc.set(sx, sy, sz); mt.compose(ps, q, sc); items.setMatrixAt(k, mt); items.setColorAt(k++, col.set(c)); };
-  box(w, 4.2, d - depth, dark, 0, 2.1, -depth / 2, g); // solid core behind shops
+  box(w, 4.2, d - depth, o.coreMat || dark, 0, 2.1, -depth / 2, g); // solid core behind shops
   box(w, .9, depth, M('#77706a'), 0, H + .45, fz - depth / 2, g); // slab above shops
   for (let i = 0; i < n; i++) {
     const cx = -w / 2 + uw * (i + .5), closed = rnd() < .14;
@@ -1788,7 +1788,7 @@ async function landmarks(o) { const P = W6.places;
 // ---------- user's posters pasted everywhere ----------
 const UP = []; const upTex = i => UP[i] || (UP[i] = T('m6/posters/p' + i + '.jpg')); const UPAR = [652 / 768, 488 / 768, 1, 1, 673 / 768, 768 / 598];
 function posterMesh(i, h = .9) { const m = new THREE.Mesh(new THREE.PlaneGeometry(h * UPAR[i], h), new THREE.MeshStandardMaterial({ map: upTex(i), roughness: .85, color: pick(['#ffffff', '#f4efe4', '#e8e0d0']) })); m.rotation.z = (rnd() - .5) * .08; return m; }
-function userPosters(g, w, d) { const n = 3 + Math.floor(rnd() * 5); let x = -w / 2 + .8 + rnd(); for (let k = 0; k < n && x < w / 2 - .8; k++) { const i = Math.floor(rnd() * 6); const h = .8 + rnd() * .35; const m = posterMesh(i, h); m.position.set(x + h * UPAR[i] / 2, 4.55 + rnd() * .5, d / 2 + .1 + k * .002); g.add(m); x += h * UPAR[i] + .05 + (rnd() < .3 ? 1.5 : 0); } }
+function userPosters(g, w, d) { const n = 3 + Math.floor(rnd() * 5); let x = -w / 2 + .8 + rnd(); for (let k = 0; k < n && x < w / 2 - .8; k++) { const i = Math.floor(rnd() * 6); const h = .8 + rnd() * .35; const m = posterMesh(i, h); m.position.set(x + h * UPAR[i] / 2, 4.55 + rnd() * .5, d / 2 + .16 + k * .012); g.add(m); x += h * UPAR[i] + .05 + (rnd() < .3 ? 1.5 : 0); } }
 function posterWall(x, z, rot, len = 12) { const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; scene.add(g); const wm = new THREE.MeshStandardMaterial({ map: (() => { const t = BRICK(); t.repeat.set(len / 3, 1); return t; })(), roughness: .95 });
   const wl = new THREE.Mesh(new THREE.BoxGeometry(len, 2.4, .3), wm); wl.position.y = 1.2; wl.castShadow = wl.receiveShadow = true; g.add(wl);
   for (let r = 0; r < 2; r++) { let px = -len / 2 + .3; while (px < len / 2 - .9) { const i = Math.floor(rnd() * 6); const h = .85; const m = posterMesh(i, h); m.position.set(px + h * UPAR[i] / 2, .75 + r * 1.0, .16); g.add(m); px += h * UPAR[i] + .02; } } return g; }
@@ -2059,7 +2059,7 @@ if (SCENE === 81 || SCENE === 82) {
 const G = { t: 0, dt: 0, hour: 7.2, daySpeed: 1 / 120, money: 12500, due: 0, health: 100, hunger: 92, armor: 40,
   stars: 0, crimes: [], heat: 0, lastSeen: 0, mode: 'foot', veh: null, camMode: 0, yaw: Math.PI, pitch: -.12,
   rain: 0, rainTarget: 0, nightF: 0, keys: {}, mouse: { l: false, r: false }, paused: true, phone: false, map: false,
-  job: null, mission: null, robbery: null, waypoint: null, weapon: 1, q: new URLSearchParams(location.search).get('q') || 'high' };
+  job: null, mission: null, robbery: null, waypoint: null, weapon: 1, q: new URLSearchParams(location.search).get('q') || (() => { try { return localStorage.getItem('bdp_q'); } catch (e) { return null; } })() || 'high' };
 window.G = G;
 const GV = new THREE.Vector3(), GV2 = new THREE.Vector3(), UP3 = new THREE.Vector3(0, 1, 0);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2105,9 +2105,9 @@ const KF = [
   [5.4, '#1b2747', '#7d7782', '#8f949c', 6, 190, .25, '#ffb08a', .35, .7, 1.05],
   [6.4, '#5c84b8', '#e2c4a6', '#d2d0cc', 6, 170, 1.0, '#ffc890', .5, .15, 1.0],
   [7.6, '#5a8bcb', '#d2dbe4', '#d6d9dc', 15, 320, 2.0, '#ffe0b4', .58, 0, 1.0],
-  [9.2, '#4380d4', '#bfd3e8', '#c9d4dc', 120, 1500, 3.0, '#fff2dc', .62, 0, 1.0],
-  [14, '#3d7bd2', '#c8d6e2', '#cfd4d6', 140, 1600, 3.3, '#fff6e6', .62, 0, 1.0],
-  [16, '#4a82cc', '#e0d0b4', '#d6ccb6', 140, 1400, 2.6, '#ffd9a0', .58, 0, 1.0],
+  [9.2, '#4380d4', '#bfd3e8', '#c9d4dc', 110, 900, 3.0, '#fff2dc', .62, 0, 1.0],
+  [14, '#3d7bd2', '#c8d6e2', '#cfd4d6', 120, 950, 3.3, '#fff6e6', .62, 0, 1.0],
+  [16, '#4a82cc', '#e0d0b4', '#d6ccb6', 120, 900, 2.6, '#ffd9a0', .58, 0, 1.0],
   [17.3, '#3a5a98', '#ff9b5c', '#c99272', 80, 900, 1.5, '#ff9a50', .5, .15, 1.0],
   [18.2, '#1c2850', '#cf6a50', '#5b4b5a', 45, 700, .35, '#ff7040', .38, .6, 1.05],
   [19.3, '#050a1c', '#1a2440', '#121a2a', 30, 600, 0, '#9fb4ff', .25, 1, 1.15],
@@ -2140,7 +2140,7 @@ function updateEnv(dt) {
   ENV.hemi.intensity = hemiI * (1 - R * .35) + ENV.flash * 3; ENV.hemi.color.set(night > .5 ? '#3a4a78' : '#bcd4ff'); ENV.hemi.groundColor.set(night > .5 ? '#1a1a1e' : '#6b5a45');
   scene.environmentIntensity = lerp(.55, .06, night) * (1 - R * .4);
   const fogRain = new THREE.Color(night > .5 ? '#151b26' : '#9aa2aa');
-  scene.fog.color.copy(fogC).lerp(fogRain, R * .7); scene.fog.near = lerp(fn, 8, R * .6); scene.fog.far = lerp(ff, 300, R * .6);
+  scene.fog.color.copy(fogC).lerp(fogRain, R * .7); scene.fog.near = lerp(fn, 8, R * .6); scene.fog.far = lerp(ff, 300, R * .6); const cf = scene.fog.far + 40; if (Math.abs(camera.far - cf) > 20) { camera.far = cf; camera.updateProjectionMatrix(); }
   renderer.toneMappingExposure = expo;
   ENV.flash = Math.max(0, ENV.flash - dt * 4);
   applyNight(night);
@@ -2156,7 +2156,7 @@ function applyNight(n) { if (Math.abs(n - _lastNight) < .004) return; _lastNight
   for (const [mt, I, nc] of NIGHT.emi) { mt.emissiveIntensity = I * n; if (nc) mt.color.copy(nc).lerp(mt.userData.dayCol || (mt.userData.dayCol = new THREE.Color('#f2ece2')), 1 - n); }
   for (const [mt, op] of NIGHT.add) { mt.opacity = op * n; mt.visible = n > .02; } }
 function lampLights(dt) { // move a pool of real point lights to the lamps nearest the player
-  if (!NIGHT.pool) { NIGHT.pool = []; for (let i = 0; i < 10; i++) { const l = new THREE.PointLight(0xffc27a, 0, 26, 1.6); scene.add(l); NIGHT.pool.push(l); } NIGHT.tick = 0; }
+  if (!NIGHT.pool) { NIGHT.pool = []; for (let i = 0; i < (G.q === 'low' ? 2 : 4); i++) { const l = new THREE.PointLight(0xffc27a, 0, 26, 1.6); scene.add(l); NIGHT.pool.push(l); } NIGHT.tick = 0; }
   NIGHT.tick -= dt; if (NIGHT.tick < 0) { NIGHT.tick = .6; const p = PL.pos; const near = W6.lamps.map(h => [h, (h[0] - p.x) ** 2 + (h[2] - p.z) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, NIGHT.pool.length);
     near.forEach(([h], i) => NIGHT.pool[i].position.set(h[0], h[1] - .4, h[2])); }
   for (const l of NIGHT.pool) l.intensity = 60 * G.nightF; }
@@ -2179,7 +2179,7 @@ function updateRain(dt) { // weather state machine
 
 // ---------- streaming chunks (far merged LOD <-> near detailed shops) ----------
 const CH = 100; const ckey = (x, z) => Math.floor(x / CH) + ',' + Math.floor(z / CH);
-const STREAM = { chunks: new Map(), busy: false, nearR: 150, farR: 230 };
+const STREAM = { keep: 14, chunks: new Map(), busy: false, nearR: 150, farR: 230 };
 function gameFarBuildings() { // replaces buildFarBuildings: front buildings merged per chunk, others merged per facade
   const groups = {}; const roofs = { pos: [], uv: [], nrm: [] }; const tanks = []; const front = {};
   const addQ = (G_, a, b, c, d, u0, v0, u1, v1, n) => { G_.pos.push(...a, ...b, ...c, ...a, ...c, ...d); G_.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1); for (let i = 0; i < 6; i++) G_.nrm.push(...n); };
@@ -2198,20 +2198,27 @@ function gameFarBuildings() { // replaces buildFarBuildings: front buildings mer
   const rt = T('m5/village/Concrete012_1K_Color.jpg').clone(); rt.needsUpdate = true; rt.wrapS = rt.wrapT = THREE.RepeatWrapping; mk(roofs, new THREE.MeshStandardMaterial({ map: rt, color: '#8d877d', roughness: 1 }));
   const tk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.8, .8, 1.6, 10), M('#1c1c1c', { roughness: .6 }), tanks.length); tanks.forEach((p, i) => tk.setMatrixAt(i, new THREE.Matrix4().makeTranslation(...p))); tk.castShadow = true; scene.add(tk);
   Object.values(mats).forEach(m => NIGHT.emi.push([m, 1.6, new THREE.Color('#8a8a90'), null])); }
-function buildChunkNear(C) { const root = new THREE.Group(); scene.add(root); const add0 = scene.add.bind(scene);
-  scene.add = (...o) => { root.add(...o); return scene; }; // dhakaBuilding adds to scene: capture into the chunk group
-  try { for (const B of C.blds) { const g = dhakaBuilding(B.x, B.z, B.w, B.d, B.h, 1, { rotY: B.rot, fac: B.fac });
+function* buildChunkNearGen(C) { const root = new THREE.Group(); root.visible = false; scene.add(root); const add0 = scene.add.bind(scene);
+  for (const B of C.blds) { scene.add = (...o) => { root.add(...o); return scene; }; // dhakaBuilding adds to scene: capture into the chunk group
+    try { const g = dhakaBuilding(B.x, B.z, B.w, B.d, B.h, 1, { rotY: B.rot, fac: B.fac });
       const strip = new THREE.Mesh(new THREE.PlaneGeometry(B.w - .4, .12), new THREE.MeshStandardMaterial({ color: '#fff', emissive: 0xfff4dd, emissiveIntensity: 4 })); strip.position.set(0, 3.7, B.d / 2 - .6); g.add(strip);
-      const pool = glowDisc(B.w * .9, 5, 0xffd9a0, .55); pool.position.set(0, .1, B.d / 2 + 2.2); g.add(pool); userPosters(g, B.w, B.d); } }
-  finally { scene.add = add0; }
-  const hum = []; root.traverse(o => { if (o.isGroup && o.children.some(c => c.isSkinnedMesh || c.children?.some(d => d.isSkinnedMesh))) hum.push(o); }); hum.forEach((h, i) => { if (i % 2) h.removeFromParent(); });
-  tagNight(root); compactGroups(root); mergeStatic(root); _lastNight = -1; return root; }
-function disposeTree(o) { o.traverse(m => { if (m.geometry) m.geometry.dispose(); }); o.removeFromParent(); }
-function updateStreaming() { if (STREAM.busy) return; const p = PL.pos; let best = null, bd = 1e9;
+      const pool = glowDisc(B.w * .9, 5, 0xffd9a0, .55); pool.position.set(0, .1, B.d / 2 + 2.2); g.add(pool); userPosters(g, B.w, B.d); }
+    finally { scene.add = add0; } yield 1; }
+  const hum = []; root.traverse(o => { if (o.isGroup && o.children.some(c => c.isSkinnedMesh || c.children?.some(d => d.isSkinnedMesh))) hum.push(o); }); hum.forEach((h, i) => { if (i % 2) h.removeFromParent(); else h.traverse(o => o.castShadow = false); });
+  tagNight(root); yield 1; compactGroups(root); mergeStatic(root); enableCulling(root); _lastNight = -1; return root; }
+function buildChunkNear(C) { const it = buildChunkNearGen(C); let r; do { r = it.next(); } while (!r.done); r.value.visible = true; return r.value; }
+function disposeTree(o) { const ms = new Set(); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) [].concat(m.material).forEach(x => ms.add(x)); }); o.removeFromParent(); if (ms.size) { NIGHT.emi = NIGHT.emi.filter(e => !ms.has(e[0])); NIGHT.add = NIGHT.add.filter(e => !ms.has(e[0])); } }
+// near chunks are built a few buildings per frame (no freeze) and kept in a cache when you walk away
+STREAM.cache = []; STREAM.job = null;
+function updateStreaming() { const p = PL.pos;
+  if (STREAM.job) { const t0 = performance.now(); let r; do { r = STREAM.job.it.next(); } while (!r.done && performance.now() - t0 < 5);
+    if (r.done) { const C = STREAM.job.C; C.near = r.value; C.near.visible = true; C.far.forEach(m => m.visible = false); STREAM.job = null; } return; }
+  let best = null, bd = 1e9;
   for (const C of STREAM.chunks.values()) { const d = Math.hypot(C.cx - p.x, C.cz - p.z);
-    if (C.near && d > STREAM.farR) { disposeTree(C.near); C.near = null; C.far.forEach(m => m.visible = true); }
-    else if (!C.near && d < STREAM.nearR && d < bd) { bd = d; best = C; } }
-  if (best) { STREAM.busy = true; const C = best; C.near = buildChunkNear(C); C.far.forEach(m => m.visible = false); setTimeout(() => STREAM.busy = false, 60); } }
+    if (C.near && C.near.visible && d > STREAM.farR) { C.near.visible = false; C.far.forEach(m => m.visible = true); STREAM.cache = STREAM.cache.filter(c => c !== C); STREAM.cache.push(C);
+      if (STREAM.cache.length > STREAM.keep) { const old = STREAM.cache.shift(); if (old.near && !old.near.visible) { disposeTree(old.near); old.near = null; } } }
+    else if (d < STREAM.nearR && (!C.near || !C.near.visible) && d < bd) { bd = d; best = C; } }
+  if (best) { if (best.near) { best.near.visible = true; best.far.forEach(m => m.visible = false); STREAM.cache = STREAM.cache.filter(c => c !== best); } else STREAM.job = { C: best, it: buildChunkNearGen(best) }; } }
 
 // ---------- collision world (oriented boxes in a hash grid) ----------
 const COL = { cell: 16, map: new Map() };
@@ -2253,7 +2260,7 @@ function matKey(mt) { if (mt.userData.noMerge) return null; const c = mt.color ?
 function mergeStatic(root, rel) { root.updateMatrixWorld(true); const inv = rel ? root.matrixWorld.clone().invert() : null; const groups = new Map(); const kill = [];
   root.traverse(m => { if (!m.isMesh || m.isInstancedMesh || m.isSkinnedMesh || Array.isArray(m.material) || m.userData.noMerge) return; let v = m, ok = true; while (v && v !== root) { if (!v.visible || v.isSkinnedMesh || v.userData.noMerge) ok = false; v = v.parent; } if (!ok) return;
     const g0 = m.geometry; if (!g0.attributes.position || !g0.attributes.normal) return; const mk = matKey(m.material); if (!mk) return; const key = mk + (m.castShadow ? 's' : '');
-    let g = g0.clone(); for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+    let g = g0.clone(); const keep = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight']; for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k); g.morphAttributes = {};
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
     if (g.attributes.uv.itemSize !== 2 || g.attributes.position.itemSize !== 3) return;
     if (!g.index) { const n = g.attributes.position.count; const ix = new Uint32Array(n); for (let i = 0; i < n; i++) ix[i] = i; g.setIndex(new THREE.BufferAttribute(ix, 1)); } else if (!(g.index.array instanceof Uint32Array)) g.setIndex(new THREE.BufferAttribute(Uint32Array.from(g.index.array), 1));
@@ -2265,9 +2272,9 @@ function mergeStatic(root, rel) { root.updateMatrixWorld(true); const inv = rel 
     const mm = new THREE.Mesh(geo, mat); mm.castShadow = sh; mm.receiveShadow = true; out.add(mm); kill.push(...ms); }
   kill.forEach(m => m.removeFromParent()); root.add(out); return root; }
 const CELLS = [];
-function splitInstances(cell = 380) { const list = []; scene.traverse(o => { if (o.isInstancedMesh && o.count > 60) list.push(o); });
+function splitInstances(cell = 220) { const list = []; scene.traverse(o => { if (o.isInstancedMesh && o.count > 12) list.push(o); });
   for (const im of list) { const by = new Map(); const m = new THREE.Matrix4(), p = new THREE.Vector3(); for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); p.setFromMatrixPosition(m); const k = Math.floor(p.x / cell) + ',' + Math.floor(p.z / cell); (by.get(k) || (by.set(k, []), by.get(k))).push(m.clone()); }
-    if (by.size < 2) continue; for (const [k, mats] of by) { const n = new THREE.InstancedMesh(im.geometry, im.material, mats.length); mats.forEach((q, i) => n.setMatrixAt(i, q)); n.castShadow = im.castShadow; n.receiveShadow = im.receiveShadow; n.matrixAutoUpdate = false; n.matrix.copy(im.matrixWorld); n.computeBoundingSphere(); im.parent.add(n); const [cx, cz] = k.split(',').map(Number); CELLS.push({ m: n, x: (cx + .5) * cell, z: (cz + .5) * cell, R: Array.isArray(im.material) && im.material.length > 3 ? 520 : 820 }); }
+    if (by.size < 2) continue; for (const [k, mats] of by) { const n = new THREE.InstancedMesh(im.geometry, im.material, mats.length); mats.forEach((q, i) => n.setMatrixAt(i, q)); n.castShadow = false; n.receiveShadow = im.receiveShadow; n.matrixAutoUpdate = false; n.matrix.copy(im.matrixWorld); n.computeBoundingSphere(); im.parent.add(n); const [cx, cz] = k.split(',').map(Number); CELLS.push({ m: n, x: (cx + .5) * cell, z: (cz + .5) * cell, R: Array.isArray(im.material) && im.material.length > 3 ? 200 : 320 }); }
     im.removeFromParent(); } }
 function updateCells() { const p = camera.position; const k = G.q === 'low' ? .7 : 1; for (const c of CELLS) c.m.visible = Math.hypot(c.x - p.x, c.z - p.z) < c.R * k + 190; }
 // merge loose static world meshes (junction discs, embankments, traffic-light poles, steps…) into a few big meshes, region by region
@@ -2295,7 +2302,7 @@ void main() {
   #endif
   wp = modelMatrix * wp; wy = wp.y; gl_Position = projectionMatrix * viewMatrix * wp; }`, fragmentShader: `varying float wy; void main() { gl_FragColor = vec4(wy + 100.0, 0.0, 0.0, 1.0); }` });
   HMAP.data = new Float32Array(HMAP.S * HMAP.S * 4); }
-function updateHeightMap(force) { if (!HMAP.rt) return; const p = PL.pos; if (!force && G.t - HMAP.t < 1 && Math.hypot(p.x - HMAP.cx, p.z - HMAP.cz) < 30) return;
+function updateHeightMap(force) { if (!HMAP.rt || HMAP.pending) return; const p = PL.pos; if (!force && G.t - HMAP.t < 1 && Math.hypot(p.x - HMAP.cx, p.z - HMAP.cz) < 30) return;
   if (!force && Math.hypot(p.x - HMAP.cx, p.z - HMAP.cz) < 30 && G.t - HMAP.t < 5) return;
   HMAP.t = G.t; const cx = Math.round(p.x), cz = Math.round(p.z); HMAP.cam.position.set(cx, HMAP.top, cz); HMAP.cam.lookAt(cx, -10, cz); HMAP.cam.updateMatrixWorld();
   const hide = []; const H = o => { if (o && o.visible) { o.visible = false; hide.push(o); } };
@@ -2303,10 +2310,40 @@ function updateHeightMap(force) { if (!HMAP.rt) return; const p = PL.pos; if (!f
   scene.traverse(o => { if (o.isSkinnedMesh || o.isPoints || o.isSprite || o.isLine) H(o); });
   const r = renderer, prevT = r.getRenderTarget(), au = r.shadowMap.autoUpdate, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha(), bg = scene.background, fg = scene.fog;
   r.shadowMap.autoUpdate = false; scene.overrideMaterial = HMAP.mat; scene.background = null; scene.fog = null; r.setClearColor(0x000000, 0); r.setRenderTarget(HMAP.rt); r.clear(); r.render(scene, HMAP.cam);
-  r.readRenderTargetPixels(HMAP.rt, 0, 0, HMAP.S, HMAP.S, HMAP.data); r.setRenderTarget(prevT); scene.overrideMaterial = null; scene.background = bg; scene.fog = fg; r.setClearColor(cc, ca); r.shadowMap.autoUpdate = au;
-  for (const o of hide) o.visible = true; HMAP.cx = cx; HMAP.cz = cz; }
+  const ncx = cx, ncz = cz; if (r.readRenderTargetPixelsAsync && !HMAP.sync) { HMAP.pending = true; r.readRenderTargetPixelsAsync(HMAP.rt, 0, 0, HMAP.S, HMAP.S, HMAP.buf || (HMAP.buf = new Float32Array(HMAP.S * HMAP.S * 4))).then(() => { const t = HMAP.data; HMAP.data = HMAP.buf; HMAP.buf = t; HMAP.cx = ncx; HMAP.cz = ncz; HMAP.pending = false; }); } else { r.readRenderTargetPixels(HMAP.rt, 0, 0, HMAP.S, HMAP.S, HMAP.data); HMAP.cx = cx; HMAP.cz = cz; } r.setRenderTarget(prevT); scene.overrideMaterial = null; scene.background = bg; scene.fog = fg; r.setClearColor(cc, ca); r.shadowMap.autoUpdate = au;
+  for (const o of hide) o.visible = true; }
 function hmapAt(x, z) { if (!HMAP.data || HMAP.cx > 1e8) return 0; const S = HMAP.S, R = HMAP.R; const c = Math.floor((x - HMAP.cx + R / 2) / R * S), rw = Math.floor((HMAP.cz + R / 2 - z) / R * S);
   if (c < 0 || rw < 0 || c >= S || rw >= S) return 0; const v = HMAP.data[(rw * S + c) * 4]; return v < 50 ? 0 : Math.max(-3, Math.min(HMAP.top, v - 100)); }
+
+// ---------- texture pool: procedural canvas textures are reused instead of re-made for every building ----------
+function installTexturePool() { const raw0 = canvasTex; const raw = (w, h, d, r) => { if (window.__texlog && w === 256) window.__texlog.push((new Error().stack || '').split('\n').slice(2, 5).join(' | ').replace(/http:\/\/[^ )]*\//g, '')); return raw0(w, h, d, r); }; const rawText = textTex, rawFac = facMat; const pools = new Map(), memo = new Map(), facM = new Map();
+  canvasTex = function (w, h, draw, repeat) { const key = (repeat ? 'R' : '') + w + 'x' + h + ':' + draw.toString().length + ':' + draw.toString().slice(0, 80);
+    let P = pools.get(key); if (!P) pools.set(key, P = []); if (P.length < 10) { const t = raw(w, h, draw, repeat); t.anisotropy = 4; P.push(t); return t.clone(); } return P[Math.floor(Math.random() * P.length)].clone(); }; // clones share the GPU image
+  textTex = function (...a) { const k = JSON.stringify(a); if (!memo.has(k)) memo.set(k, rawText(...a)); return memo.get(k).clone(); };
+  facMat = function (i, rw, rh, tint) { const k = i + ':' + Math.round(rw) + ':' + Math.round(rh) + ':' + tint; if (!facM.has(k)) facM.set(k, rawFac(i, Math.round(rw), Math.round(rh), tint)); return facM.get(k); }; }
+// ---------- heavy vehicle models: simplify once per template geometry (clones share it) ----------
+const SIMP = { done: new WeakMap(), lib: null, stats: [0, 0] };
+async function initSimplifier() { try { const m = await import('./node_modules/meshoptimizer/meshopt_simplifier.module.js'); await m.MeshoptSimplifier.ready; SIMP.lib = m.MeshoptSimplifier; } catch (e) { console.warn('simplifier off', e); } }
+function simplifyGeo(g0, ratio, err, minTri = 3000) { if (SIMP.done.has(g0)) return SIMP.done.get(g0); let out = g0;
+  try { const tri0 = (g0.index ? g0.index.count : g0.attributes.position.count) / 3; if (!SIMP.lib || tri0 < minTri) { SIMP.done.set(g0, g0); return g0; }
+    let g = g0.clone(); const keep = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight']; for (const k of Object.keys(g.attributes)) if (!keep.includes(k)) g.deleteAttribute(k); g.morphAttributes = {};
+    for (const k of Object.keys(g.attributes)) { const a = g.attributes[k]; if (a.isInterleavedBufferAttribute) g.setAttribute(k, a.clone()); }
+    const groups = g.groups.length ? g.groups.map(q => ({ ...q })) : [{ start: 0, count: g.index ? g.index.count : g.attributes.position.count, materialIndex: 0 }];
+    g.clearGroups(); g = ENV.BGU.mergeVertices(g, 1e-4); const pos = new Float32Array(g.attributes.position.array); const idx = g.index.array; const parts = []; let total = 0;
+    for (const q of groups) { const src = Uint32Array.from(idx.subarray(q.start, q.start + q.count)); const tgt = Math.max(3, Math.floor(src.length * ratio / 3) * 3); const [res] = SIMP.lib.simplify(src, pos, 3, tgt, err); parts.push([res, q.materialIndex]); total += res.length; }
+    const all = new Uint32Array(total); let o = 0; g.clearGroups(); for (const [res, mi] of parts) { all.set(res, o); if (groups.length > 1 || g0.groups.length) g.addGroup(o, res.length, mi); o += res.length; }
+    g.setIndex(new THREE.BufferAttribute(all, 1)); if (total / 3 < tri0 * .95) { out = g; SIMP.stats[0] += tri0; SIMP.stats[1] += total / 3; } } catch (e) { console.warn('simplify fail', e); out = g0; }
+  SIMP.done.set(g0, out); SIMP.done.set(out, out); return out; }
+function simplifyObj(obj, ratio = .2, err = .01, skin = false, minTri = 3000) { obj.traverse(m => { if (m.isMesh && (skin || !m.isSkinnedMesh) && !(m.morphTargetInfluences && m.morphTargetInfluences.length)) m.geometry = simplifyGeo(m.geometry, ratio, err, minTri); }); }
+// models come in with culling switched off; switch it back on so things behind the camera are not drawn
+function enableCulling(root) { root.traverse(m => { if (!m.isMesh || m.frustumCulled || m === ENV.sky || m.userData.noCull) return; m.frustumCulled = true;
+  try { if (m.isSkinnedMesh) { m.computeBoundingSphere(); m.boundingSphere.radius = Math.max(m.boundingSphere.radius * 1.6, 1.2); } else if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); } catch (e) { m.frustumCulled = false; } }); }
+
+// slim the cached source models once: unused cars dropped, vehicle/weapon meshes simplified in the template itself (frees the heavy originals)
+function slimModel(path, root) { try { if (!root) return;
+  if (/carset\/cars\.fbx$/.test(path)) { const keep = new Set(Object.values(CARS)); const kill = []; root.traverse(m => { if (m.isMesh && !keep.has(m.name)) kill.push(m); }); kill.forEach(m => { m.geometry.dispose(); m.removeFromParent(); }); }
+  const veh = /(carset|\/cv\/|\/bus\/|tata|rickshaw|\/amb\/|motor|weap)/.test(path), gov = /GovernmentBuilding/.test(path);
+  if (veh || gov) { compactGroups(root); root.traverse(m => { if (m.isMesh && !m.isSkinnedMesh) m.geometry = simplifyGeo(m.geometry, gov ? .3 : /weap/.test(path) ? .15 : .06, gov ? .004 : .03, 2000); }); } } catch (e) { console.warn('slim', path, e); } }
 
 
 // =====================================================================
@@ -2339,7 +2376,7 @@ const VKIND = {
   amb: { L: 5.0, W: 2.0, maxV: 30, acc: 6, off: 0, siren: true, make: (x, z, h, o) => ambulance(x, z, h, { lights: o.lights }) },
   cng: { L: 2.6, W: 1.4, maxV: 16, acc: 4, off: 0, make: (x, z, h, o) => cng(x, z, h) } };
 async function spawnVeh(kind, x, z, head, o = {}) { const K = VKIND[kind]; const obj = await K.make(x, z, head, o); if (!obj) return null;
-  obj.traverse(m => { if (m.isMesh) { m.castShadow = G.q !== 'low'; } }); compactGroups(obj); mergeStatic(obj, true);
+  obj.traverse(m => { if (m.isMesh) { m.castShadow = G.q !== 'low'; } }); compactGroups(obj); simplifyObj(obj, .06, .03); mergeStatic(obj, true); enableCulling(obj);
   const V = { id: ++_vid, kind, K, obj, pos: obj.position, head, v: 0, steer: 0, vy: 0, damage: 0, fuel: rr(.55, .95), ai: o.ai ?? null, driver: o.driver ?? (kind !== 'cop' && kind !== 'amb'), stuck: 0, honk: 0, siren: !!o.lights, lightsOn: !!o.lights, police: kind === 'cop' };
   V.pos.y = heightAt(x, z); obj.rotation.y = head + K.off; VEH.push(V); if (K.siren && o.lights) AUD.attachLoop(V, 'siren', .9); return V; }
 function removeVeh(V) { const i = VEH.indexOf(V); if (i >= 0) VEH.splice(i, 1); AUD.detach(V); disposeTree(V.obj); }
@@ -2461,7 +2498,7 @@ function pedTarget(A) { const r = A.road, P = r.pts, n = P.length; let i = A.i +
 function updatePeds(dt) { const max = PEDMAX[G.q] || 26; const nightK = G.nightF > .8 && (G.hour > 23 || G.hour < 5) ? .4 : 1;
   for (const A of [...PEDS]) { const dx = A.pos.x - PL.pos.x, dz = A.pos.z - PL.pos.z; const d = Math.hypot(dx, dz);
     if ((d > 140 && !A.keep) || (!A.alive && G.t - A.deadT > 30 && d > 25)) { removePed(A); continue; }
-    if (d < 90) A.mixer.update(dt); if (!A.alive) continue;
+    A.root.visible = d < 85; if (d < 60 || (d < 85 && (A._sk = (A._sk || 0) + 1) % 3 === 0)) A.mixer.update(d < 60 ? dt : dt * 3); if (!A.alive) continue;
     if (A.ctl) { A.ctl(A, dt); continue; }
     let sp = 0;
     if (A.state === 'flee') { A.fleeT -= dt; const ax = A.pos.x - A.from.x, az = A.pos.z - A.from.z; const L = Math.hypot(ax, az) || 1; const want = Math.atan2(ax / L, az / L); A.rot += angDiff(A.rot, want) * Math.min(1, dt * 6); sp = 4.6; A.play('run', .2); if (A.fleeT < 0) { A.state = 'walk'; } }
@@ -2492,7 +2529,7 @@ async function makePlayer() { PL.A = await actor('police', { x: PL.pos.x, z: PL.
   // arm bones (the model has a few skeleton copies: pose them all)
   const by = n => { const r = []; PL.A.obj.traverse(b => { if (b.isBone && b.name === n) r.push(b); }); return r; };
   PL.arm = { ur: by('upperarm_r'), lr: by('lowerarm_r'), hr: by('hand_r'), ul: by('upperarm_l'), ll: by('lowerarm_l'), hl: by('hand_l'), sp: by('spine_03') };
-  PL.guns = { 1: await gunModel('pistol'), 2: await gunModel('ak') }; for (const g of Object.values(PL.guns)) { g.visible = false; scene.add(g); }
+  PL.guns = { 1: await gunModel('pistol'), 2: await gunModel('ak') }; for (const g of Object.values(PL.guns)) { simplifyObj(g, .15, .01, false, 2000); g.visible = false; scene.add(g); }
   PL.flash = new THREE.PointLight(0xffc070, 0, 8); scene.add(PL.flash); }
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
 function pointBone(U, L, target) { for (let k = 0; k < U.length; k++) { const u = U[k], l = L[k]; if (!u || !l) continue; u.updateWorldMatrix(true, true); u.getWorldPosition(_a); l.getWorldPosition(_b); const cur = _c.subVectors(_b, _a).normalize(); const want = GV.subVectors(target, _a).normalize();
@@ -2897,7 +2934,7 @@ const PHONE = {
   paydue() { const p = Math.min(G.due, Math.max(G.money, 0)); G.money -= p; G.due -= p; toast('শোধ হলো ' + taka(p)); this.cases(); },
   settings() { ph(`<div class="back" data-a="home">‹ ফিরে যাও</div><h3>⚙ সেটিংস</h3><div class="row" data-a="skip"><span>⏩ সময় ৩ ঘণ্টা এগিয়ে নাও</span><b>›</b></div><div class="row" data-a="rain"><span>🌧 বৃষ্টি চালু/বন্ধ</span><b>›</b></div><div class="row" data-a="quality"><span>🖥 গ্রাফিক্স: ${G.q === 'low' ? 'কম' : 'উচ্চ'}</span><b>বদলাও</b></div>`); },
   skip() { G.hour = (G.hour + 3) % 24; this.settings(); }, rain() { G.rainTarget = G.rainTarget > 0 ? 0 : .9; RAIN.next = 300; this.settings(); },
-  quality() { const u = new URL(location.href); u.searchParams.set('q', G.q === 'low' ? 'high' : 'low'); try { localStorage.setItem('bdp_save', JSON.stringify(saveState())); } catch (e) { } location.href = u.href; } };
+  quality() { const u = new URL(location.href); const nq = G.q === 'low' ? 'high' : 'low'; u.searchParams.delete('q'); try { localStorage.setItem('bdp_q', nq); localStorage.setItem('bdp_qlock', '1'); } catch (e) { } try { localStorage.setItem('bdp_save', JSON.stringify(saveState())); } catch (e) { } location.href = u.href; } };
 function phoneHome() { PHONE.home(); }
 
 // ---------------- food delivery (drone or delivery man) ----------------
@@ -2961,49 +2998,65 @@ async function gameBoot() {
   const LD = el(`<div class="scr" id="load" style="background:radial-gradient(ellipse at 50% 30%,#14324a,#05090f 70%)"><div style="text-align:center;max-width:720px;padding:20px">
     <div style="font-size:56px;font-weight:700;letter-spacing:1px">ঢাকা পুলিশ</div><div style="font-size:22px;opacity:.85;margin-top:-4px">ওপেন ওয়ার্ল্ড • প্রথম খেলার ভার্সন</div>
     <div style="margin:34px auto 10px;width:420px;max-width:80vw;height:10px;background:#1d2a38;border-radius:6px;overflow:hidden"><i id="lbar" style="display:block;height:100%;width:2%;background:linear-gradient(90deg,#43a047,#c0ca33)"></i></div>
-    <div id="lmsg" style="font-size:17px;opacity:.85">শহর তৈরি হচ্ছে…</div><div id="ltip" style="margin-top:26px;font-size:16px;opacity:.7"></div></div></div>`);
-  document.body.append(LD); const msg = t => document.getElementById('lmsg').textContent = t; let pct = 2; const step = (p, t) => { pct = p; document.getElementById('lbar').style.width = p + '%'; msg(t); return new Promise(r => setTimeout(r, 30)); };
+    <div id="lpct" style="font-size:44px;font-weight:700;color:#c0ca33;margin:4px 0">0%</div><div id="lmsg" style="font-size:17px;opacity:.85">শহর তৈরি হচ্ছে…</div><div id="ltip" style="margin-top:22px;font-size:16px;opacity:.7"></div>
+    <a href="https://fastboostingpoint.com" target="_blank" rel="noopener" style="display:block;margin:30px auto 0;max-width:620px;padding:16px 20px;border-radius:14px;background:linear-gradient(135deg,#1565c0,#6a1b9a);color:#fff;text-decoration:none;font-family:system-ui,Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.25)">
+      <div style="font-size:12px;letter-spacing:2px;opacity:.75">SPONSORED</div>
+      <div style="font-size:26px;font-weight:800;margin:2px 0 6px">🚀 FAST BOOSTING POINT</div>
+      <div style="font-size:15px;line-height:1.45">Facebook, YouTube, Instagram &amp; TikTok services — likes, followers, views and every SMM panel service in one place. Pay easily with <b>bKash</b>.</div>
+      <div style="font-size:15px;margin-top:8px;font-weight:700">Don't wait — visit <u>fastboostingpoint.com</u> now and grow your page!</div></a></div></div>`);
+  document.body.append(LD); const msg = t => document.getElementById('lmsg').textContent = t; let pct = 0, shown = 0;
+  // percentage counts up 1, 2, 3 ... toward the current stage; file downloads move it inside the long world-building stage
+  const showPct = () => { const e = document.getElementById('lpct'); if (!e) return; if (shown < pct) shown++; e.textContent = shown + '%'; document.getElementById('lbar').style.width = shown + '%'; };
+  const ldTick = setInterval(showPct, 40);
+  THREE.DefaultLoadingManager.onProgress = (u, l, t) => { if (pct >= 10 && pct < 74) pct = Math.max(pct, Math.min(73, Math.round(10 + 63 * l / Math.max(t, 1)))); };
+  const step = (p, t) => { pct = Math.max(pct, p); msg(t); return new Promise(r => setTimeout(r, 30)); };
   const TIPS = ['লাল বাতি ভাঙলে পুলিশ পিছু নেবে — না থামলে আরও ব্যাকআপ আসবে', 'ক্ষুধা শূন্য হলে স্বাস্থ্য কমতে থাকে — ফোন থেকে খাবার অর্ডার করো', 'ডাকাতি হলে সাথে সাথে ৯৯৯ এ কল দাও — ধরা পড়লে টাকা ফেরত + ২০০০ বোনাস', 'রিকশায় যাত্রী হতে কাছে গিয়ে R চাপো', 'অপরাধীকে জীবিত ধরলে পুরো পুরস্কার, মারলে অর্ধেক'];
   document.getElementById('ltip').textContent = '💡 ' + rpick(TIPS);
-  G.q = G.q === 'low' ? 'low' : 'high'; renderer.setPixelRatio(G.q === 'low' ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 1.5)); renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.near = .1; camera.far = 12000; camera.updateProjectionMatrix();
+  G.q = G.q === 'low' ? 'low' : 'high'; renderer.setPixelRatio(G.q === 'low' ? Math.min(devicePixelRatio, .75) : Math.min(devicePixelRatio, 1)); renderer.shadowMap.type = THREE.PCFShadowMap; installTexturePool(); renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.near = .2; camera.far = 1000; camera.updateProjectionMatrix();
   ENV.RE = await import('three/addons/environments/RoomEnvironment.js'); BIDX = await (await fetch('m2/bridges/index.json')).json(); ENV.BGU = await import('three/addons/utils/BufferGeometryUtils.js');
   loadState(); buildHUD();
   await step(6, 'আকাশ, নদী আর রাস্তা…'); setupEnv();
-  W6.game = true; buildFarBuildings = gameFarBuildings; W6.night = true; // build night materials once; brightness is driven by the clock
+  await initSimplifier(); raw = (path, opts = {}) => { const k = path + (opts.mtl || ''); if (!c2[k]) c2[k] = loadAny(path, opts).then(g => { slimModel(path, g.scene); return g; }); return c2[k]; }; { const h0 = human; human = async (...a) => { const r = await h0(...a); if (!window.__fullBody) simplifyObj(r.root, .35, .005, true); enableCulling(r.root); return r; }; } W6.game = true; buildFarBuildings = gameFarBuildings; W6.night = true; // build night materials once; brightness is driven by the clock
   await step(10, 'শহরের রাস্তা আর বিল্ডিং…');
   const tick = setInterval(() => { if (pct < 70) { pct += .6; document.getElementById('lbar').style.width = pct + '%'; } }, 400);
   await buildWorld({ night: true, fx: 0, fz: 0, detailR: 0 }); clearInterval(tick);
   // remove the fixed night lights from the picture-builder (we light lamps near the player instead)
   const fixed = []; scene.traverse(o => { if (o.isPointLight && !o.parent?.isGroup) fixed.push(o); }); fixed.forEach(l => l.removeFromParent());
-  tagNight(scene); compactGroups(scene); splitInstances();
+  tagNight(scene); compactGroups(scene); scene.traverse(o => { if (o.isInstancedMesh && o.count > 8) o.geometry = simplifyGeo(o.geometry, .3, .02, 400); }); splitInstances(); enableCulling(scene); scene.traverse(o => { if (o.isInstancedMesh) o.castShadow = false; });
   await step(74, 'ধাক্কা লাগার দেয়াল আর রাস্তার নিয়ম…'); buildCollision(); buildNav(); buildTrafficLights();
-  await step(78, 'ম্যাপ আঁকা হচ্ছে…'); setupHeightMap(); renderMapImage();
+  await step(78, 'ম্যাপ আঁকা হচ্ছে…');  setupHeightMap(); renderMapImage();
   await step(82, 'বৃষ্টি, শব্দ আর মানুষ…'); setupRain(); const audP = AUD.init();
-  await makePlayer(); PL.rot = 0; G.yaw = 0;
+  window.__fullBody = true; await makePlayer(); window.__fullBody = false; PL.rot = 0; G.yaw = 0;
   // the player's own police car parked in front of the thana
   const T = W6.places.thana; const car0 = await spawnVeh('cop', T[0] + 9, T[1] + 26, Math.PI / 2, {}); car0.parked = true; car0.mine = true; car0.keep = true; car0.driver = false; G.lastCar = car0;
   if (!PL.posInit) PL.pos.set(T[0], 0, T[1] + 22);
-  await step(88, 'আশেপাশের দোকানপাট…'); for (let k = 0; k < 6; k++) { STREAM.busy = false; updateStreaming(); }
+  await step(88, 'আশেপাশের দোকানপাট…'); for (const C of STREAM.chunks.values()) if (Math.hypot(C.cx - PL.pos.x, C.cz - PL.pos.z) < STREAM.nearR) { C.near = buildChunkNear(C); C.far.forEach(m => m.visible = false); await new Promise(r => setTimeout(r, 0)); }
   await step(92, 'গাড়ি আর মানুষ রাস্তায় নামছে…'); for (let k = 0; k < 10; k++) await spawnTraffic(); for (let k = 0; k < 12; k++) await spawnPed();
-  await audP; await step(100, 'তৈরি!');
+  await audP; await step(100, 'তৈরি!'); while (shown < 100) { showPct(); await new Promise(r => setTimeout(r, 12)); } clearInterval(ldTick);
   // post FX (bloom) for lamps and windows at night
   composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); ENV.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), .3, .4, .92); if (G.q !== 'low') composer.addPass(ENV.bloom); composer.addPass(new OutputPass());
   setupInput(); updateEnv(0); updateCamera(0);
-  LD.remove(); window.__ready = true; window.DBG = { camera, spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); updateCamera(dt); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
+  LD.remove(); window.__ready = true; window.DBG = { THREE, SIMP, camera, STREAMX: () => ({ STREAM, buildChunkNear, dhakaBuilding, mergeStatic, compactGroups, tagNight }), spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); PT('updateCamera', () => updateCamera(dt)); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
   showScreen('ঢাকা পুলিশ — ওপেন ওয়ার্ল্ড', `<p style="font-size:16px;opacity:.9">তুমি মিরপুর মডেল থানার একজন পুলিশ অফিসার। সামনে তোমার পুলিশের গাড়ি। পুরো শহর, ব্রিজ, নদী আর গ্রাম ঘুরে দেখো।</p>${HELP_HTML}<p style="font-size:13px;opacity:.7">শব্দ: Mixkit (ফ্রি লাইসেন্স) • ভয়েস: তোমার রেকর্ডিং • মডেল: তোমার দেওয়া (মডেলের মূল নির্মাতাদের কৃতজ্ঞতা)</p>`, 'খেলা শুরু', () => { G.paused = false; G.started = true; AUD.started = true; AUD.ctx.resume(); lockPointer(); toast('পিছনেই তোমার পুলিশের গাড়ি — কাছে গিয়ে [F] চাপো'); });
   let last = performance.now();
   renderer.setAnimationLoop(() => { const now = performance.now(); const dt = Math.min(.05, (now - last) / 1000); last = now; G.dt = dt;
-    if (!G.paused) gameStep(dt); updateHeightMap();
-    updateCamera(dt); if (window.CAMO) { camera.position.copy(CAMO.p); camera.lookAt(CAMO.t); } updateEnv(dt); lampLights(dt); updateRain(G.paused ? 0 : dt); updateAmbience(); AUD.tickLoops(dt); updateHUD(dt);
+    PERF.frames = (PERF.frames || 0) + 1; if (!G.paused) gameStep(dt); PT('hmap', () => updateHeightMap());
+    PT('updateCamera', () => updateCamera(dt)); if (window.CAMO) { camera.position.copy(CAMO.p); camera.lookAt(CAMO.t); } PT('updateEnv', () => updateEnv(dt)); PT('lampLights', () => lampLights(dt)); PT('updateRain', () => updateRain(G.paused ? 0 : dt)); PT('updateAmbience', () => updateAmbience()); PT('AUD.tickLoops', () => AUD.tickLoops(dt)); PT('updateHUD', () => updateHUD(dt));
     if (ENV.bloom) ENV.bloom.strength = .12 + G.nightF * .45;
-    composer.render(); });
+    PT('composer.render', () => { if (ENV.bloom && G.q !== 'low' && G.nightF > .15) composer.render(); else renderer.render(scene, camera); }); AUTOQ(dt); });
 }
 function gameStep(dt) { G.t += dt; G.hour = (G.hour + dt * G.daySpeed) % 24;
-      if (G.mode === 'foot') updatePlayerFoot(dt); else if (G.mode === 'drive') updateDriving(dt); else updateRide(dt);
-      updateLights(dt); updateTraffic(dt); updatePeds(dt); updateCops(dt); updateWanted(dt); updateRobbery(dt); updateJobs(dt); updateDelivery(dt); updateVitals(dt); updateTracers(dt);
-      STEP.trafT -= dt; if (STEP.trafT < 0) { STEP.trafT = .5; spawnTraffic(); } STEP.strT -= dt; if (STEP.strT < 0) { STEP.strT = .35; updateStreaming(); updateCells(); }
+      if (G.mode === 'foot') PT('updatePlayerFoot', () => updatePlayerFoot(dt)); else if (G.mode === 'drive') PT('updateDriving', () => updateDriving(dt)); else PT('updateRide', () => updateRide(dt));
+      PT('updateLights', () => updateLights(dt)); PT('updateTraffic', () => updateTraffic(dt)); PT('updatePeds', () => updatePeds(dt)); PT('updateCops', () => updateCops(dt)); PT('updateWanted', () => updateWanted(dt)); PT('updateRobbery', () => updateRobbery(dt)); PT('updateJobs', () => updateJobs(dt)); PT('updateDelivery', () => updateDelivery(dt)); PT('updateVitals', () => updateVitals(dt)); PT('updateTracers', () => updateTracers(dt));
+      STEP.trafT -= dt; if (STEP.trafT < 0) { STEP.trafT = .5; PT('spawnTraffic', () => spawnTraffic()); } STEP.strT -= dt; if (STREAM.job) PT('updateStreaming', () => updateStreaming()); if (STEP.strT < 0) { STEP.strT = .35; PT('updateStreaming', () => updateStreaming()); PT('updateCells', () => updateCells()); }
       STEP.saveT -= dt; if (STEP.saveT < 0) { STEP.saveT = 20; try { localStorage.setItem('bdp_save', JSON.stringify(saveState())); } catch (e) { } }
       if (G.waypoint && Math.hypot(G.waypoint.x - PL.pos.x, G.waypoint.z - PL.pos.z) < 15) { G.waypoint = null; ROUTE.pts = []; toast('গন্তব্যে পৌঁছেছ'); } else if (G.waypoint && G.t - (ROUTE.t || 0) > 6) planRoute(); }
+// auto quality: if the first seconds of play run slowly, drop to low settings without asking
+function AUTOQ(dt) { const A = AUTOQ; if (G.paused || A.done) return; if (A.lock === undefined) { try { A.lock = !!localStorage.getItem('bdp_qlock'); } catch (e) { A.lock = false; } } if (A.lock) return; A.t = (A.t || 0) + dt; A.n = (A.n || 0) + 1; if (A.t < 2) { A.n = 0; A.s = performance.now(); return; }
+  if (A.t > 8) { const fps = A.n / ((performance.now() - A.s) / 1000); A.done = true; console.log('fps', fps.toFixed(1)); if (fps < 40 && G.q !== 'low') setLowQuality(); } }
+function setLowQuality() { G.q = 'low'; renderer.setPixelRatio(Math.min(devicePixelRatio, .75)); renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = false; scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => m.needsUpdate = true); });
+  ENV.sun.castShadow = false; PEDMAX.high = PEDMAX.low; TRAF.max = 14; STREAM.nearR = 120; STREAM.farR = 190; if (NIGHT.pool) NIGHT.pool.slice(2).forEach(l => l.visible = false); toast('গেম দ্রুত চালাতে গ্রাফিক্স কমানো হলো (সেটিং থেকে বদলাতে পারো)'); try { localStorage.setItem('bdp_q', 'low'); } catch (e) { } }
+const PERF = {}; window.PERF = PERF; function PT(n, f) { const t = performance.now(); f(); const d = performance.now() - t; PERF[n] = (PERF[n] || 0) + d; }
 const STEP = { trafT: 0, strT: 0, saveT: 20 };
 if (SCENE === 0) await gameBoot();
 
