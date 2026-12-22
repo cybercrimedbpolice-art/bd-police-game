@@ -2179,7 +2179,7 @@ function updateRain(dt) { // weather state machine
 
 // ---------- streaming chunks (far merged LOD <-> near detailed shops) ----------
 const CH = 100; const ckey = (x, z) => Math.floor(x / CH) + ',' + Math.floor(z / CH);
-const STREAM = { keep: 14, chunks: new Map(), busy: false, nearR: 150, farR: 230 };
+const STREAM = { keep: 999, chunks: new Map(), busy: false, nearR: 150, farR: 230 };
 function gameFarBuildings() { // replaces buildFarBuildings: front buildings merged per chunk, others merged per facade
   const groups = {}; const roofs = { pos: [], uv: [], nrm: [] }; const tanks = []; const front = {};
   const addQ = (G_, a, b, c, d, u0, v0, u1, v1, n) => { G_.pos.push(...a, ...b, ...c, ...a, ...c, ...d); G_.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1); for (let i = 0; i < 6; i++) G_.nrm.push(...n); };
@@ -2207,18 +2207,10 @@ function* buildChunkNearGen(C) { const root = new THREE.Group(); root.visible = 
   const hum = []; root.traverse(o => { if (o.isGroup && o.children.some(c => c.isSkinnedMesh || c.children?.some(d => d.isSkinnedMesh))) hum.push(o); }); hum.forEach((h, i) => { if (i % 2) h.removeFromParent(); else h.traverse(o => o.castShadow = false); });
   tagNight(root); yield 1; compactGroups(root); mergeStatic(root); enableCulling(root); _lastNight = -1; return root; }
 function buildChunkNear(C) { const it = buildChunkNearGen(C); let r; do { r = it.next(); } while (!r.done); r.value.visible = true; return r.value; }
-function disposeTree(o) { const ms = new Set(); o.traverse(m => { if (m.geometry) m.geometry.dispose(); if (m.material) [].concat(m.material).forEach(x => ms.add(x)); }); o.removeFromParent(); if (ms.size) { NIGHT.emi = NIGHT.emi.filter(e => !ms.has(e[0])); NIGHT.add = NIGHT.add.filter(e => !ms.has(e[0])); } }
+function disposeTree(o) { const ms = new Set(); o.traverse(m => { if (m.isSkinnedMesh && m.skeleton) m.skeleton.dispose(); if (m.geometry && !m.isSkinnedMesh) m.geometry.dispose(); if (m.material) [].concat(m.material).forEach(x => ms.add(x)); }); o.removeFromParent(); if (ms.size) { NIGHT.emi = NIGHT.emi.filter(e => !ms.has(e[0])); NIGHT.add = NIGHT.add.filter(e => !ms.has(e[0])); } }
 // near chunks are built a few buildings per frame (no freeze) and kept in a cache when you walk away
-STREAM.cache = []; STREAM.job = null;
-function updateStreaming() { const p = PL.pos;
-  if (STREAM.job) { const t0 = performance.now(); let r; do { r = STREAM.job.it.next(); } while (!r.done && performance.now() - t0 < 5);
-    if (r.done) { const C = STREAM.job.C; C.near = r.value; C.near.visible = true; C.far.forEach(m => m.visible = false); STREAM.job = null; } return; }
-  let best = null, bd = 1e9;
-  for (const C of STREAM.chunks.values()) { const d = Math.hypot(C.cx - p.x, C.cz - p.z);
-    if (C.near && C.near.visible && d > STREAM.farR) { C.near.visible = false; C.far.forEach(m => m.visible = true); STREAM.cache = STREAM.cache.filter(c => c !== C); STREAM.cache.push(C);
-      if (STREAM.cache.length > STREAM.keep) { const old = STREAM.cache.shift(); if (old.near && !old.near.visible) { disposeTree(old.near); old.near = null; } } }
-    else if (d < STREAM.nearR && (!C.near || !C.near.visible) && d < bd) { bd = d; best = C; } }
-  if (best) { if (best.near) { best.near.visible = true; best.far.forEach(m => m.visible = false); STREAM.cache = STREAM.cache.filter(c => c !== best); } else STREAM.job = { C: best, it: buildChunkNearGen(best) }; } }
+function updateStreaming() { const p = PL.pos; const nr = STREAM.nearR, fr = STREAM.farR;
+  for (const C of STREAM.chunks.values()) { if (!C.near) continue; const d = Math.hypot(C.cx - p.x, C.cz - p.z); const want = C.near.visible ? d < fr : d < nr; if (want !== C.near.visible) { C.near.visible = want; C.far.forEach(m => m.visible = !want); } } }
 
 // ---------- collision world (oriented boxes in a hash grid) ----------
 const COL = { cell: 16, map: new Map() };
@@ -2344,6 +2336,46 @@ function slimModel(path, root) { try { if (!root) return;
   if (/carset\/cars\.fbx$/.test(path)) { const keep = new Set(Object.values(CARS)); const kill = []; root.traverse(m => { if (m.isMesh && !keep.has(m.name)) kill.push(m); }); kill.forEach(m => { m.geometry.dispose(); m.removeFromParent(); }); }
   const veh = /(carset|\/cv\/|\/bus\/|tata|rickshaw|\/amb\/|motor|weap)/.test(path), gov = /GovernmentBuilding/.test(path);
   if (veh || gov) { compactGroups(root); root.traverse(m => { if (m.isMesh && !m.isSkinnedMesh) m.geometry = simplifyGeo(m.geometry, gov ? .3 : /weap/.test(path) ? .15 : .06, gov ? .004 : .03, 2000); }); } } catch (e) { console.warn('slim', path, e); } }
+// ---------- texture budget: shrink every image to <=1024 (normal/rough maps 512) and load each URL only once ----------
+const TEXB = { max: 1024, src: new Map(), saved: 0 };
+function shrinkImage(img, url = '') { try { const w = img.width || img.videoWidth, h = img.height || img.videoHeight; if (!w || !h) return img;
+  const lim = /norm|nrm|rough|metal|_ao|spec|bump|height|disp|emis/i.test(url) ? TEXB.max / 2 : TEXB.max; if (Math.max(w, h) <= lim) return img;
+  const k = lim / Math.max(w, h); const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  TEXB.saved += w * h * 4 - c.width * c.height * 4; if (img.close) img.close(); return c; } catch (e) { return img; } }
+function installTextureBudget() { const TL = THREE.TextureLoader.prototype;
+  TL.load = function (url, onLoad, onProgress, onError) { const tex = new THREE.Texture(); const key = (this.path || '') + url; let e = TEXB.src.get(key);
+    if (!e) { e = { src: new THREE.Source(null), ready: false, cbs: [] }; TEXB.src.set(key, e); const il = new THREE.ImageLoader(this.manager); il.setCrossOrigin(this.crossOrigin); il.setPath(this.path);
+      il.load(url, img => { e.src.data = shrinkImage(img, url); e.src.needsUpdate = true; e.ready = true; const cb = e.cbs; e.cbs = []; cb.forEach(f => f()); }, onProgress, err => { const cb = e.cbs; e.cbs = []; onError && onError(err); }); }
+    tex.source = e.src; const done = () => { tex.needsUpdate = true; onLoad && onLoad(tex); }; if (e.ready) setTimeout(done, 0); else e.cbs.push(done); return tex; }; }
+// catch-all after loading (GLB bitmaps, data textures): shrink anything still too big before the GPU sees it
+function shrinkSceneTextures(root) { const done = new Set(); root.traverse(o => { if (!o.material) return; [].concat(o.material).forEach(m => { for (const k in m) { const t = m[k]; if (!t || !t.isTexture || !t.source || done.has(t.source)) continue; done.add(t.source); const d = t.source.data;
+  if (d && (d instanceof HTMLImageElement || (typeof ImageBitmap !== 'undefined' && d instanceof ImageBitmap) || d instanceof HTMLCanvasElement) && Math.max(d.width, d.height) > TEXB.max) { const n = shrinkImage(d, k === 'map' ? '' : k); if (n !== d) { t.source.data = n; t.source.needsUpdate = true; } } } }); }); }
+// ---------- static ground height map for the whole world, rendered once while loading (no work during play) ----------
+const SHM = { res: .75, x0: -930, z0: -600, W: 0, H: 0, a: null };
+function buildStaticHeightMap() { const S = 512, R = S * SHM.res; SHM.W = Math.ceil(1860 / SHM.res); SHM.H = Math.ceil(1300 / SHM.res); SHM.a = new Int16Array(SHM.W * SHM.H);
+  const rt = new THREE.WebGLRenderTarget(S, S, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); const buf = new Float32Array(S * S * 4);
+  const cam = new THREE.OrthographicCamera(-R / 2, R / 2, R / 2, -R / 2, 0, 30); cam.up.set(0, 0, -1); const r = renderer;
+  const hide = []; const H_ = o => { if (o && o.visible) { o.visible = false; hide.push(o); } }; for (const V of VEH) H_(V.obj); for (const A of PEDS) H_(A.root); H_(PL.A && PL.A.root); if (RAIN.obj) H_(RAIN.obj); H_(ENV.sky);
+  scene.traverse(o => { if (o.isSkinnedMesh || o.isPoints || o.isSprite || o.isLine) H_(o); }); const shown = []; for (const C of STREAM.chunks.values()) if (C.near && !C.near.visible) { C.near.visible = true; shown.push(C.near); }
+  const au = r.shadowMap.autoUpdate, bg = scene.background, fg = scene.fog; r.shadowMap.autoUpdate = false; scene.overrideMaterial = HMAP.mat; scene.background = null; scene.fog = null; r.setClearColor(0x000000, 0);
+  for (let tz = 0; tz < SHM.H; tz += S) for (let tx = 0; tx < SHM.W; tx += S) { const cx = SHM.x0 + (tx + S / 2) * SHM.res, cz = SHM.z0 + (tz + S / 2) * SHM.res;
+    cam.position.set(cx, HMAP.top, cz); cam.lookAt(cx, -10, cz); cam.updateMatrixWorld(); r.setRenderTarget(rt); r.clear(); r.render(scene, cam); r.readRenderTargetPixels(rt, 0, 0, S, S, buf);
+    for (let row = 0; row < S; row++) { const gz = tz + (S - 1 - row); if (gz >= SHM.H) continue; for (let c = 0; c < S; c++) { const gx = tx + c; if (gx >= SHM.W) continue; const v = buf[(row * S + c) * 4]; SHM.a[gz * SHM.W + gx] = v < 50 ? 0 : Math.round(Math.max(-3, Math.min(HMAP.top, v - 100)) * 100); } } }
+  r.setRenderTarget(null); scene.overrideMaterial = null; scene.background = bg; scene.fog = fg; r.shadowMap.autoUpdate = au; rt.dispose(); for (const o of hide) o.visible = true; for (const o of shown) o.visible = false; }
+hmapAt = function (x, z) { if (!SHM.a) return 0; const gx = Math.floor((x - SHM.x0) / SHM.res), gz = Math.floor((z - SHM.z0) / SHM.res); if (gx < 0 || gz < 0 || gx >= SHM.W || gz >= SHM.H) return 0; return SHM.a[gz * SHM.W + gx] / 100; };
+updateHeightMap = function () { };
+// compile every shader and upload every texture while the loading screen is up, so nothing stalls during play
+async function warmUpGPU() { const shown = []; const S = o => { if (o && !o.visible) { o.visible = true; shown.push(o); } };
+  for (const C of STREAM.chunks.values()) S(C.near); for (const c of CELLS) S(c.m); if (RAIN.obj) S(RAIN.obj); scene.traverse(o => { if (o.isMesh && !o.visible && !o.userData.keepHidden) S(o); });
+  try { if (renderer.compileAsync) await renderer.compileAsync(scene, camera); else renderer.compile(scene, camera); } catch (e) { renderer.compile(scene, camera); }
+  const texs = new Set(); scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { for (const k in m) if (m[k] && m[k].isTexture) texs.add(m[k]); }); }); for (const t of texs) { try { renderer.initTexture(t); } catch (e) { } }
+  for (const o of shown) o.visible = false; }
+
+// one skeleton per character instead of one per body part; hidden parts removed (fewer bone textures to upload every frame)
+function slimCharacter(root) { const kill = [], sk = []; root.traverse(m => { if (!m.isSkinnedMesh) return; if (!m.visible) { kill.push(m); return; }
+  const s = m.skeleton; const hit = sk.find(q => q.bones.length === s.bones.length && q.bones.every((b, i) => b === s.bones[i]) && q.boneInverses.every((M, i) => M.equals(s.boneInverses[i])));
+  if (hit && hit !== s) { m.bind(hit, m.bindMatrix); s.dispose(); } else if (!hit) sk.push(s); });
+  kill.forEach(m => { if (m.skeleton) m.skeleton.dispose(); m.removeFromParent(); }); return sk.length; }
 
 
 // =====================================================================
@@ -2376,7 +2408,7 @@ const VKIND = {
   amb: { L: 5.0, W: 2.0, maxV: 30, acc: 6, off: 0, siren: true, make: (x, z, h, o) => ambulance(x, z, h, { lights: o.lights }) },
   cng: { L: 2.6, W: 1.4, maxV: 16, acc: 4, off: 0, make: (x, z, h, o) => cng(x, z, h) } };
 async function spawnVeh(kind, x, z, head, o = {}) { const K = VKIND[kind]; const obj = await K.make(x, z, head, o); if (!obj) return null;
-  obj.traverse(m => { if (m.isMesh) { m.castShadow = G.q !== 'low'; } }); compactGroups(obj); simplifyObj(obj, .06, .03); mergeStatic(obj, true); enableCulling(obj);
+  obj.traverse(m => { if (m.isMesh) { m.castShadow = G.q !== 'low'; } }); compactGroups(obj); simplifyObj(obj, .06, .03); mergeStatic(obj, true); enableCulling(obj); shrinkSceneTextures(obj);
   const V = { id: ++_vid, kind, K, obj, pos: obj.position, head, v: 0, steer: 0, vy: 0, damage: 0, fuel: rr(.55, .95), ai: o.ai ?? null, driver: o.driver ?? (kind !== 'cop' && kind !== 'amb'), stuck: 0, honk: 0, siren: !!o.lights, lightsOn: !!o.lights, police: kind === 'cop' };
   V.pos.y = heightAt(x, z); obj.rotation.y = head + K.off; VEH.push(V); if (K.siren && o.lights) AUD.attachLoop(V, 'siren', .9); return V; }
 function removeVeh(V) { const i = VEH.indexOf(V); if (i >= 0) VEH.splice(i, 1); AUD.detach(V); disposeTree(V.obj); }
@@ -2468,14 +2500,15 @@ const TRAF = { max: 24 };
 function randomRoadPoint(minD, maxD, filter) { for (let k = 0; k < 40; k++) { const r = rpick(NAV.roads); if (filter && !filter(r)) continue; const i = 1 + Math.floor(Math.random() * (r.pts.length - 2)); const p = r.pts[i]; const d = Math.hypot(p.x - PL.pos.x, p.z - PL.pos.z); if (d < minD || d > maxD) continue; return { r, i, p }; } return null; }
 async function spawnTraffic() { const cnt = VEH.filter(v => v.ai && !v.police).length; if (cnt >= TRAF.max || TRAF.busy) return; TRAF.busy = true;
   try { const s = randomRoadPoint(70, 230); if (!s) return; const { r, i } = s; if (VEH.some(v => Math.hypot(v.pos.x - s.p.x, v.pos.z - s.p.z) < 14)) return;
-    const village = r.kind === 'village'; const kind = village ? rpick(['rick', 'rick', 'bike', 'cng', 'truck']) : rpick(['car', 'car', 'car', 'rick', 'rick', 'cng', 'bus', 'truck', 'bike', 'car']);
-    const dir = rpick([1, -1]); const ai = { r, i, dir, lane: 0, cruise: { car: rr(10, 14), bus: rr(8, 11), truck: rr(7, 10), rick: rr(3.2, 4.4), bike: rr(11, 15), cng: rr(8, 11) }[kind] * (village ? .7 : 1) };
-    const tmp = { ai, kind, K: VKIND[kind] }; ai.lane = laneFor(r, tmp); const T = laneTarget(ai, 0); const T2 = laneTarget(ai, 1);
-    const V = await spawnVeh(kind, T.x, T.z, Math.atan2(T2.x - T.x, T2.z - T.z), { ai }); if (V) { V.v = ai.cruise * .7; V.pos.y = roadY(r, r.pts[i]); } }
+    const village = r.kind === 'village'; const kind = village ? rpick(['rick', 'rick', 'bike', 'cng', 'truck']) : rpick(['car', 'car', 'car', 'rick', 'rick', 'cng', 'bus', 'truck', 'bike', 'car', 'patrol']);
+    const patrol = kind === 'patrol'; const kindR = patrol ? 'cop' : kind; const dir = rpick([1, -1]); const ai = { r, i, dir, lane: 0, cruise: { patrol: rr(10, 13), car: rr(10, 14), bus: rr(8, 11), truck: rr(7, 10), rick: rr(3.2, 4.4), bike: rr(11, 15), cng: rr(8, 11) }[kind] * (village ? .7 : 1) };
+    const tmp = { ai, kind: kindR, K: VKIND[kindR] }; ai.lane = laneFor(r, tmp); const T = laneTarget(ai, 0); const T2 = laneTarget(ai, 1);
+    const V = await spawnVeh(kindR, T.x, T.z, Math.atan2(T2.x - T.x, T2.z - T.z), { ai, lights: patrol }); if (V) { V.v = ai.cruise * .7; V.pos.y = roadY(r, r.pts[i]); if (patrol) { V.police = false; V.patrol = true; V.driver = true; AUD.detach(V); } } }
   finally { TRAF.busy = false; } }
 function updateTraffic(dt) { for (const V of [...VEH]) { const d = Math.hypot(V.pos.x - PL.pos.x, V.pos.z - PL.pos.z);
     if (V === G.veh || V.parked) { if (V !== G.veh) vehPhysics(V, 0, 0, true, dt); continue; }
     if (d > 320 && !V.keep) { removeVeh(V); continue; }
+    if ((V.patrol || (V.police && !AUD.att.has(V))) && !V.mine && d < 22 && Math.abs(V.v) > 6 && G.t - (V.passT || -99) > 25) { V.passT = G.t; AUD.passBy(V); }
     if (V.police) { policeDrive(V, dt); continue; }
     if (V.task) { V.task(V, dt); continue; }
     if (V.ai) { if (d < 260) aiDrive(V, dt); } else vehPhysics(V, 0, 0, true, dt); }
@@ -2613,11 +2646,11 @@ async function enterVehicle(V) { if (V.police && V.lightsOn && !V.mine && G.job 
     V.driver = false; spawnPed({ pos: exitP, state: 'flee' }).then(A => { if (!A) return; A.from = V.pos.clone(); A.fleeT = 9; A.state = 'flee'; voiceFrom(A.pos, V.kind === 'rick' ? rpick(['B7', 'C1']) : rpick(['A1', 'A3', 'W8']), V.kind === 'rick' ? 'রিকশাওয়ালা' : 'ড্রাইভার', A); });
     if (G.job === 'police') toast('পুলিশ ডিউটি: গাড়ি রিকুইজিশন করা হলো'); else addCrime('steal'); }
   if (V.kind === 'rick' || V.kind === 'bike') { const p = pullerOf(V); if (p) p.visible = false; }
-  V.ai = null; V.task = null; V.parked = false; V.mine = true; V.keep = true; G.veh = V; G.mode = 'drive'; PL.A.root.visible = false; G.lastCar = V; AUD.engine(true, V);
+  V.ai = null; V.task = null; V.parked = false; V.mine = true; V.keep = true; G.veh = V; G.mode = 'drive'; if (G.veh && G.veh.siren) setTimeout(() => AUD.attachLoop(G.veh, 'siren', .5), 0); PL.A.root.visible = false; G.lastCar = V; AUD.engine(true, V);
   ghint(V.kind === 'bus' ? 'বাস চালাচ্ছ • [F] নামো • [H] হর্ন' : '[W/S] চালাও • [A/D] স্টিয়ারিং • [Space] ব্রেক • [H] হর্ন • [Q] সাইরেন • [F] নামো', 4); }
 function exitVehicle() { const V = G.veh; if (!V) return; if (Math.abs(V.v) > 3) { toast('গাড়ি থামাও, তারপর নামো'); return; }
   const r = new THREE.Vector3(Math.cos(V.head), 0, -Math.sin(V.head)); for (const s of [1, -1]) { const p = V.pos.clone().addScaledVector(r, s * (V.K.W / 2 + .7)); p.y = heightAt(p.x, p.z); const q = p.clone(); collideCircle(q, .36, q.y > 1.2); if (q.distanceTo(p) < .2) { PL.pos.copy(p); break; } PL.pos.copy(q); }
-  V.parked = true; V.v = 0; G.veh = null; G.mode = 'foot'; PL.A.root.visible = true; PL.rot = V.head; AUD.engine(false); }
+  V.parked = true; V.v = 0; G.veh = null; if (V.siren) AUD.attachLoop(V, 'siren', .9); G.mode = 'foot'; PL.A.root.visible = true; PL.rot = V.head; AUD.engine(false); }
 function startRide(V) { G.mode = 'ride'; G.ride = V; V.keep = true; PL.A.root.visible = false; voiceFrom(V.pos, V.kind === 'rick' ? 'B1' : 'D1', V.kind === 'rick' ? 'রিকশাওয়ালা' : 'হেলপার'); setTimeout(() => G.ride === V && voiceFrom(V.pos, V.kind === 'rick' ? rpick(['B2', 'B3', 'B6']) : 'D3', V.kind === 'rick' ? 'রিকশাওয়ালা' : 'হেলপার'), 2600); ghint('যাত্রী হয়ে যাচ্ছ • [R] নামো (ভাড়া দিতে হবে)', 4); }
 function endRide() { const V = G.ride; if (!V) return; const fare = V.kind === 'rick' ? 50 : V.kind === 'bus' ? 30 : 120; G.money -= fare; voiceFrom(V.pos, V.kind === 'rick' ? rpick(['B10', 'B9']) : 'D3', V.kind === 'rick' ? 'রিকশাওয়ালা' : 'হেলপার'); toast('ভাড়া দিলে ' + taka(fare));
   const r = new THREE.Vector3(-Math.cos(V.head), 0, Math.sin(V.head)); PL.pos.copy(V.pos).addScaledVector(r, V.K.W / 2 + .8); PL.pos.y = heightAt(PL.pos.x, PL.pos.z); collideCircle(PL.pos, .36, PL.pos.y > 1.2); G.mode = 'foot'; G.ride = null; V.keep = false; PL.A.root.visible = true; }
@@ -2634,7 +2667,7 @@ const CRIME = { redlight: [1, 1500, 'লাল বাতি ভাঙা'], hitp
   kill: [3, 15000, 'খুন'], killcop: [4, 25000, 'পুলিশ হত্যা'], copcrash: [1, 2000, 'পুলিশের গাড়িতে ধাক্কা'], evade: [1, 2000, 'থামতে বলার পরেও পালানো'], contract: [2, 12000, 'ভাড়াটে খুন'] };
 function addCrime(type) { const C = CRIME[type]; if (!C || !C[0]) return; if (G.crimes.length && G.crimes[G.crimes.length - 1].type === type && G.t - G.crimes[G.crimes.length - 1].t < 4) return;
   G.crimes.push({ type, t: G.t, fine: C[1], name: C[2] }); const before = G.stars; G.stars = Math.min(5, Math.max(G.stars + (G.stars >= C[0] ? 1 : 0), C[0])); G.lastSeen = G.t; G.chaseStart = G.chaseStart || G.t;
-  if (G.stars > before) { AUD.play('siren_arrive', .5); HUD.flashStars = 1.5; } }
+  if (G.stars > before) { AUD.play('siren_arrive', .5); HUD.flashStars = 1.5; setTimeout(() => AUD.radio(G.stars >= 3 ? 'disp_armed' : before === 0 ? 'disp_bolo' : 'disp_allunits'), 1200); } }
 const COPS = [];
 async function spawnCopCar(near, target) { const s = randomRoadPoint(90, 170, r => r.kind !== 'village' || G.stars > 2); if (!s) return null; const ai = { r: s.r, i: s.i, dir: 1, lane: 2 };
   const T = laneTarget(ai, 0); const V = await spawnVeh('cop', T.x, T.z, Math.atan2(near.x - T.x, near.z - T.z), { lights: true }); if (!V) return null; V.target = target || null; V.keep = true; V.officers = []; V.pos.y = roadY(s.r, s.r.pts[s.i]); return V; }
@@ -2668,7 +2701,7 @@ function updateWanted(dt) { G.arrest = Math.max(0, (G.arrest || 0) - dt * .25);
     if (seen) G.lastSeen = G.t; if (G.t - G.lastSeen > 24) { G.stars--; G.lastSeen = G.t; toast(G.stars ? 'পুলিশ তোমাকে হারিয়ে ফেলছে…' : 'পুলিশ খোঁজা বন্ধ করেছে'); if (!G.stars) { G.chaseStart = 0; for (const V of VEH) if (V.police && !V.target) { V.dismount = true; } } }
     if (G.chaseStart && G.t - G.chaseStart > 40 && !G.crimes.some(c => c.type === 'evade' && c.t > G.chaseStart)) addCrime('evade');
     const want = Math.min(5, G.stars + (G.stars > 2 ? 1 : 0)); const have = VEH.filter(V => V.police && !V.mine && !V.target).length;
-    if (have < want && !updateWanted.busy && G.t - (updateWanted.last || 0) > 4) { updateWanted.busy = true; updateWanted.last = G.t; spawnCopCar(PL.pos).finally(() => updateWanted.busy = false); }
+    if (have < want && !updateWanted.busy && G.t - (updateWanted.last || 0) > 4) { updateWanted.busy = true; updateWanted.last = G.t; spawnCopCar(PL.pos).finally(() => updateWanted.busy = false); if (G.t - (updateWanted.radio || -99) > 18) { updateWanted.radio = G.t; AUD.radio(rpick(['disp_allunits', 'disp_baker'])); } }
     if (G.arrest >= 1) busted(); } else G.arrest = 0; }
 
 // ---------------- robbery event ----------------
@@ -2755,7 +2788,7 @@ const CHAT_IDS = () => ['J1', 'J2', 'J4', 'J5', 'J6', 'J7', 'J8', 'J9', 'J10', '
 // ---------------- audio ----------------
 const AUD = { buf: {}, voice: {}, loops: {}, att: new Map(), ready: false,
   async init() { this.L = new THREE.AudioListener(); camera.add(this.L); this.ctx = this.L.context; const ld = new THREE.AudioLoader();
-    const files = ['police_siren_loop', 'police_siren2', 'siren_arrive', 'machine_hum', 'river_amb', 'rain_loop', 'crowd_market', 'birds', 'thunder', 'city_traffic', 'crowd_shop', 'night_crickets', 'gun_shot', 'gun_empty'];
+    const files = ['police_siren_loop', 'police_siren2', 'siren_arrive', 'machine_hum', 'river_amb', 'rain_loop', 'crowd_market', 'birds', 'thunder', 'city_traffic', 'crowd_shop', 'night_crickets', 'gun_shot', 'gun_empty', 'siren_pass1', 'siren_pass2', 'siren_interior', 'disp_baker', 'disp_bolo', 'disp_armed', 'disp_allunits', 'radio_chatter'];
     const p = files.map(f => ld.loadAsync('sfx/' + f + '.mp3').then(b => this.buf[f] = b).catch(() => { }));
     p.push(fetch('sfx/voice/voice.json').then(r => r.json()).then(j => Promise.all(Object.keys(j).map(id => ld.loadAsync('sfx/voice/' + id + '.mp3').then(b => this.voice[id] = b).catch(() => { }))).catch(() => { })));
     await Promise.all(p); this.ready = true; },
@@ -2764,7 +2797,12 @@ const AUD = { buf: {}, voice: {}, loops: {}, att: new Map(), ready: false,
   tickLoops(dt) { for (const a of Object.values(this.loops)) { a._v = lerp(a._v, a._t || 0, 1 - Math.exp(-dt * 1.5)); a.setVolume(a._v * (G.paused ? .2 : 1)); } },
   play(name, v = 1) { if (!this.started || !this.buf[name]) return; const a = new THREE.Audio(this.L); a.setBuffer(this.buf[name]); a.setVolume(v); a.play(); },
   playAt(name, pos, v = 1, buf) { if (!this.started) return; const b = buf || this.buf[name]; if (!b) return; const o = new THREE.Object3D(); o.position.copy(pos); scene.add(o); const a = new THREE.PositionalAudio(this.L); a.setBuffer(b); a.setRefDistance(5); a.setRolloffFactor(1.4); a.setVolume(v); o.add(a); a.play(); a.onEnded = () => { a.isPlaying = false; o.removeFromParent(); }; return a; },
-  attachLoop(V, name, v) { if (!this.started || !this.buf['police_siren_loop']) return; const a = new THREE.PositionalAudio(this.L); a.setBuffer(this.buf['police_siren_loop']); a.setLoop(true); a.setRefDistance(9); a.setVolume(v); V.obj.add(a); a.play(); this.att.set(V, a); },
+  attachLoop(V, name, v) { if (!this.started || !this.buf['police_siren_loop']) return; this.detach(V);
+    if (V === G.veh && this.buf['siren_interior']) { const a = new THREE.Audio(this.L); a.setBuffer(this.buf['siren_interior']); a.setLoop(true); a.setVolume(.45); a.play(); a.interior = true; this.att.set(V, a); return; } // heard from inside your own car
+    const a = new THREE.PositionalAudio(this.L); a.setBuffer(this.buf['police_siren_loop']); a.setLoop(true); a.setRefDistance(9); a.setVolume(v); V.obj.add(a); a.play(); this.att.set(V, a); },
+  // police radio (dispatch) - not positional, like a car radio; never overlaps itself
+  radio(name, v = .75) { if (!this.started || !this.buf[name] || G.t - (this.radioT || -99) < 3.5) return; this.radioT = G.t; const a = new THREE.Audio(this.L); a.setBuffer(this.buf[name]); a.setVolume(v); a.play(); },
+  passBy(V) { if (!this.started) return; const b = this.buf[Math.random() < .5 ? 'siren_pass1' : 'siren_pass2']; if (!b) return; const a = new THREE.PositionalAudio(this.L); a.setBuffer(b); a.setRefDistance(10); a.setRolloffFactor(1.1); a.setVolume(.9); V.obj.add(a); a.play(); a.onEnded = () => { a.isPlaying = false; a.removeFromParent(); }; },
   detach(V) { const a = this.att.get(V); if (a) { try { a.stop(); } catch (e) { } a.removeFromParent(); this.att.delete(V); } },
   noise(dur) { const b = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.5); return b; },
   crash(k) { if (!this.started) return; const c = this.ctx, s = c.createBufferSource(); s.buffer = this.noise(.6); const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900 + k * 1800; const g = c.createGain(); g.gain.value = .35 + k * .6; s.connect(f).connect(g).connect(this.L.getInput()); s.start(); },
@@ -2986,7 +3024,7 @@ function loadState() { try { const s = JSON.parse(localStorage.getItem('bdp_save
 // ---------------- vitals ----------------
 function updateVitals(dt) { G.hunger = Math.max(0, G.hunger - dt * 100 / 2400 * (PL.speed > 3 ? 1.6 : 1)); if (G.hunger <= 0) { G.health -= dt * .5; if (G.t - (updateVitals.w || 0) > 20) { updateVitals.w = G.t; toast('খুব ক্ষুধা লেগেছে! ফোন থেকে খাবার অর্ডার করো [P]'); } } else if (G.hunger < 20 && G.t - (updateVitals.w || 0) > 45) { updateVitals.w = G.t; toast('ক্ষুধা লেগেছে — খাবার অর্ডার করো [P]'); }
   if (G.health > 0 && G.health < 100 && G.hunger > 50) G.health = Math.min(100, G.health + dt * .3); if (G.health <= 0) wasted(); }
-function updateAmbience() { const p = PL.pos, n = G.nightF, city = p.z < bankN(p.x) - 20 ? 1 : 0, river = clamp(1 - (Math.abs(p.z - RZ(p.x)) - RHW) / 90, 0, 1), village = p.z > bankS(p.x) ? 1 : 0;
+function updateAmbience() { if (G.mode === 'drive' && G.veh && G.veh.K.siren && G.t > (AUD.chatT || (AUD.chatT = G.t + 20))) { AUD.chatT = G.t + rr(40, 90); AUD.radio(rpick(['radio_chatter', 'disp_baker', 'radio_chatter', 'disp_bolo']), .55); } const p = PL.pos, n = G.nightF, city = p.z < bankN(p.x) - 20 ? 1 : 0, river = clamp(1 - (Math.abs(p.z - RZ(p.x)) - RHW) / 90, 0, 1), village = p.z > bankS(p.x) ? 1 : 0;
   AUD.setLoop('city_traffic', city * (.32 - n * .15)); AUD.setLoop('crowd_market', city * (1 - n) * .12 + (Math.hypot(p.x - W6.places.market[0], p.z - W6.places.market[1]) < 90 ? .25 : 0)); AUD.setLoop('crowd_shop', city * .06 * (1 - n * .6));
   AUD.setLoop('river_amb', river * .45); AUD.setLoop('night_crickets', n * (village ? .5 : .18)); AUD.setLoop('birds', 0); if (village && n < .3 && Math.random() < .003) AUD.play('birds', .3); }
 
@@ -2998,31 +3036,33 @@ async function gameBoot() {
   const LD = el(`<div class="scr" id="load" style="background:radial-gradient(ellipse at 50% 30%,#14324a,#05090f 70%)"><div style="text-align:center;max-width:720px;padding:20px">
     <div style="font-size:56px;font-weight:700;letter-spacing:1px">ঢাকা পুলিশ</div><div style="font-size:22px;opacity:.85;margin-top:-4px">ওপেন ওয়ার্ল্ড • প্রথম খেলার ভার্সন</div>
     <div style="margin:34px auto 10px;width:420px;max-width:80vw;height:10px;background:#1d2a38;border-radius:6px;overflow:hidden"><i id="lbar" style="display:block;height:100%;width:2%;background:linear-gradient(90deg,#43a047,#c0ca33)"></i></div>
-    <div id="lpct" style="font-size:44px;font-weight:700;color:#c0ca33;margin:4px 0">0%</div><div id="lmsg" style="font-size:17px;opacity:.85">শহর তৈরি হচ্ছে…</div><div id="ltip" style="margin-top:22px;font-size:16px;opacity:.7"></div>
-    <a href="https://fastboostingpoint.com" target="_blank" rel="noopener" style="display:block;margin:30px auto 0;max-width:620px;padding:16px 20px;border-radius:14px;background:linear-gradient(135deg,#1565c0,#6a1b9a);color:#fff;text-decoration:none;font-family:system-ui,Arial,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.25)">
-      <div style="font-size:12px;letter-spacing:2px;opacity:.75">SPONSORED</div>
-      <div style="font-size:26px;font-weight:800;margin:2px 0 6px">🚀 FAST BOOSTING POINT</div>
-      <div style="font-size:15px;line-height:1.45">Facebook, YouTube, Instagram &amp; TikTok services — likes, followers, views and every SMM panel service in one place. Pay easily with <b>bKash</b>.</div>
-      <div style="font-size:15px;margin-top:8px;font-weight:700">Don't wait — visit <u>fastboostingpoint.com</u> now and grow your page!</div></a></div></div>`);
-  document.body.append(LD); const msg = t => document.getElementById('lmsg').textContent = t; let pct = 0, shown = 0;
+    <div id="lpct" style="font-size:44px;font-weight:700;color:#c0ca33;margin:4px 0">0%</div><div id="lmsg" style="font-size:19px;opacity:.9;transition:opacity .18s;min-height:28px">একটু অপেক্ষা করেন… চা টা শেষ করেন ☕</div><div id="ltip" style="margin-top:22px;font-size:16px;opacity:.7"></div>
+    <a href="https://fastboostingpoint.com" target="_blank" rel="noopener" style="display:block;margin:26px auto 0;width:min(640px,86vw);border-radius:14px;overflow:hidden;box-shadow:0 10px 34px rgba(0,0,0,.55);border:1px solid rgba(120,180,255,.35)"><img src="ads/fbp.jpg" alt="Sponsored by Fast Boosting Point" style="display:block;width:100%;height:auto"></a></div></div>`);
+  document.body.append(LD); let pct = 0, shown = 0;
+  // funny lines instead of technical messages; they change as the percentage climbs
+  const FUN = [[0, 'একটু অপেক্ষা করেন… চা টা শেষ করেন ☕'], [8, 'ভালো জিনিসের জন্য তো অপেক্ষা করতেই হয় 😌'], [16, 'ঢাকার জ্যাম তো, একটু সময় লাগবেই 🚗🚌🛺'],
+    [25, 'রিকশাওয়ালা মামা ভাড়া নিয়ে দরদাম করতেছে… 🛺'], [34, 'থানার ওসি সাহেব চেয়ারে বসতেছেন 👮'], [43, 'কি, ধৈর্য কুলাচ্ছে না? 😅'],
+    [52, 'অর্ধেক শেষ! বাকি অর্ধেকও হয়ে যাবে ইনশাআল্লাহ 💪'], [61, 'দোকানদাররা শাটার তুলতেছে… 🏪'], [70, 'মায়ের দোয়া পরিবহন ছাড়ার অপেক্ষায় 🚍'],
+    [79, 'আর একটু… ফুচকাওয়ালা মামা ফুচকা ভাজতেছে 🥟'], [88, 'আর অল্প একটু বাকি! 🤏'], [95, 'এই তো হয়ে গেল, রেডি হন! 🎮']];
+  let funI = -1; const msg = () => {}; const funTick = () => { let k = 0; for (let i = 0; i < FUN.length; i++) if (shown >= FUN[i][0]) k = i; if (k !== funI) { funI = k; const e = document.getElementById('lmsg'); if (e) { e.style.opacity = 0; setTimeout(() => { e.textContent = FUN[k][1]; e.style.opacity = .9; }, 180); } } };
   // percentage counts up 1, 2, 3 ... toward the current stage; file downloads move it inside the long world-building stage
-  const showPct = () => { const e = document.getElementById('lpct'); if (!e) return; if (shown < pct) shown++; e.textContent = shown + '%'; document.getElementById('lbar').style.width = shown + '%'; };
+  const showPct = () => { const e = document.getElementById('lpct'); if (!e) return; if (shown < pct) shown++; funTick(); e.textContent = shown + '%'; document.getElementById('lbar').style.width = shown + '%'; };
   const ldTick = setInterval(showPct, 40);
   THREE.DefaultLoadingManager.onProgress = (u, l, t) => { if (pct >= 10 && pct < 74) pct = Math.max(pct, Math.min(73, Math.round(10 + 63 * l / Math.max(t, 1)))); };
   const step = (p, t) => { pct = Math.max(pct, p); msg(t); return new Promise(r => setTimeout(r, 30)); };
   const TIPS = ['লাল বাতি ভাঙলে পুলিশ পিছু নেবে — না থামলে আরও ব্যাকআপ আসবে', 'ক্ষুধা শূন্য হলে স্বাস্থ্য কমতে থাকে — ফোন থেকে খাবার অর্ডার করো', 'ডাকাতি হলে সাথে সাথে ৯৯৯ এ কল দাও — ধরা পড়লে টাকা ফেরত + ২০০০ বোনাস', 'রিকশায় যাত্রী হতে কাছে গিয়ে R চাপো', 'অপরাধীকে জীবিত ধরলে পুরো পুরস্কার, মারলে অর্ধেক'];
   document.getElementById('ltip').textContent = '💡 ' + rpick(TIPS);
-  G.q = G.q === 'low' ? 'low' : 'high'; renderer.setPixelRatio(G.q === 'low' ? Math.min(devicePixelRatio, .75) : Math.min(devicePixelRatio, 1)); renderer.shadowMap.type = THREE.PCFShadowMap; installTexturePool(); renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.near = .2; camera.far = 1000; camera.updateProjectionMatrix();
+  G.q = G.q === 'low' ? 'low' : 'high'; renderer.setPixelRatio(G.q === 'low' ? Math.min(devicePixelRatio, .75) : Math.min(devicePixelRatio, 1)); renderer.shadowMap.type = THREE.PCFShadowMap; installTexturePool(); installTextureBudget(); renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.near = .2; camera.far = 1000; camera.updateProjectionMatrix();
   ENV.RE = await import('three/addons/environments/RoomEnvironment.js'); BIDX = await (await fetch('m2/bridges/index.json')).json(); ENV.BGU = await import('three/addons/utils/BufferGeometryUtils.js');
   loadState(); buildHUD();
   await step(6, 'আকাশ, নদী আর রাস্তা…'); setupEnv();
-  await initSimplifier(); raw = (path, opts = {}) => { const k = path + (opts.mtl || ''); if (!c2[k]) c2[k] = loadAny(path, opts).then(g => { slimModel(path, g.scene); return g; }); return c2[k]; }; { const h0 = human; human = async (...a) => { const r = await h0(...a); if (!window.__fullBody) simplifyObj(r.root, .35, .005, true); enableCulling(r.root); return r; }; } W6.game = true; buildFarBuildings = gameFarBuildings; W6.night = true; // build night materials once; brightness is driven by the clock
+  await initSimplifier(); raw = (path, opts = {}) => { const k = path + (opts.mtl || ''); if (!c2[k]) c2[k] = loadAny(path, opts).then(g => { slimModel(path, g.scene); return g; }); return c2[k]; }; { const h0 = human; human = async (...a) => { const r = await h0(...a); if (!window.__fullBody) simplifyObj(r.root, .35, .005, true); enableCulling(r.root); shrinkSceneTextures(r.root); slimCharacter(r.root); return r; }; } W6.game = true; buildFarBuildings = gameFarBuildings; W6.night = true; // build night materials once; brightness is driven by the clock
   await step(10, 'শহরের রাস্তা আর বিল্ডিং…');
   const tick = setInterval(() => { if (pct < 70) { pct += .6; document.getElementById('lbar').style.width = pct + '%'; } }, 400);
   await buildWorld({ night: true, fx: 0, fz: 0, detailR: 0 }); clearInterval(tick);
   // remove the fixed night lights from the picture-builder (we light lamps near the player instead)
   const fixed = []; scene.traverse(o => { if (o.isPointLight && !o.parent?.isGroup) fixed.push(o); }); fixed.forEach(l => l.removeFromParent());
-  tagNight(scene); compactGroups(scene); scene.traverse(o => { if (o.isInstancedMesh && o.count > 8) o.geometry = simplifyGeo(o.geometry, .3, .02, 400); }); splitInstances(); enableCulling(scene); scene.traverse(o => { if (o.isInstancedMesh) o.castShadow = false; });
+  tagNight(scene); compactGroups(scene); scene.traverse(o => { if (o.isInstancedMesh && o.count > 8) o.geometry = simplifyGeo(o.geometry, .3, .02, 400); }); splitInstances(); enableCulling(scene); shrinkSceneTextures(scene); scene.traverse(o => { if (o.isInstancedMesh) o.castShadow = false; });
   await step(74, 'ধাক্কা লাগার দেয়াল আর রাস্তার নিয়ম…'); buildCollision(); buildNav(); buildTrafficLights();
   await step(78, 'ম্যাপ আঁকা হচ্ছে…');  setupHeightMap(); renderMapImage();
   await step(82, 'বৃষ্টি, শব্দ আর মানুষ…'); setupRain(); const audP = AUD.init();
@@ -3030,25 +3070,27 @@ async function gameBoot() {
   // the player's own police car parked in front of the thana
   const T = W6.places.thana; const car0 = await spawnVeh('cop', T[0] + 9, T[1] + 26, Math.PI / 2, {}); car0.parked = true; car0.mine = true; car0.keep = true; car0.driver = false; G.lastCar = car0;
   if (!PL.posInit) PL.pos.set(T[0], 0, T[1] + 22);
-  await step(88, 'আশেপাশের দোকানপাট…'); for (const C of STREAM.chunks.values()) if (Math.hypot(C.cx - PL.pos.x, C.cz - PL.pos.z) < STREAM.nearR) { C.near = buildChunkNear(C); C.far.forEach(m => m.visible = false); await new Promise(r => setTimeout(r, 0)); }
+  await step(84, 'দোকানপাট আর পোস্টার…'); { const all = [...STREAM.chunks.values()]; let i = 0; for (const C of all) { if (!C.near) { C.near = buildChunkNear(C); C.near.visible = false; } i++; pct = Math.max(pct, 84 + Math.round(6 * i / all.length)); if (i % 3 === 0) await new Promise(r => setTimeout(r, 0)); } updateStreaming(); }
+  await step(90, 'মাটির উচ্চতা মাপা হচ্ছে…'); buildStaticHeightMap();
   await step(92, 'গাড়ি আর মানুষ রাস্তায় নামছে…'); for (let k = 0; k < 10; k++) await spawnTraffic(); for (let k = 0; k < 12; k++) await spawnPed();
+  await step(96, 'গ্রাফিক্স প্রস্তুত হচ্ছে…'); lampLights(0); await warmUpGPU();
   await audP; await step(100, 'তৈরি!'); while (shown < 100) { showPct(); await new Promise(r => setTimeout(r, 12)); } clearInterval(ldTick);
   // post FX (bloom) for lamps and windows at night
-  composer = new EffectComposer(renderer); composer.addPass(new RenderPass(scene, camera)); ENV.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), .3, .4, .92); if (G.q !== 'low') composer.addPass(ENV.bloom); composer.addPass(new OutputPass());
+  ENV.bloom = null; // no post-processing: lamps glow through emissive materials + glow sprites
   setupInput(); updateEnv(0); updateCamera(0);
-  LD.remove(); window.__ready = true; window.DBG = { THREE, SIMP, camera, STREAMX: () => ({ STREAM, buildChunkNear, dhakaBuilding, mergeStatic, compactGroups, tagNight }), spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); PT('updateCamera', () => updateCamera(dt)); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
+  LD.remove(); window.__ready = true; window.DBG = { slimCharacter, TRAF, PEDMAX, THREE, SIMP, camera, STREAMX: () => ({ STREAM, buildChunkNear, dhakaBuilding, mergeStatic, compactGroups, tagNight }), spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); PT('updateCamera', () => updateCamera(dt)); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
   showScreen('ঢাকা পুলিশ — ওপেন ওয়ার্ল্ড', `<p style="font-size:16px;opacity:.9">তুমি মিরপুর মডেল থানার একজন পুলিশ অফিসার। সামনে তোমার পুলিশের গাড়ি। পুরো শহর, ব্রিজ, নদী আর গ্রাম ঘুরে দেখো।</p>${HELP_HTML}<p style="font-size:13px;opacity:.7">শব্দ: Mixkit (ফ্রি লাইসেন্স) • ভয়েস: তোমার রেকর্ডিং • মডেল: তোমার দেওয়া (মডেলের মূল নির্মাতাদের কৃতজ্ঞতা)</p>`, 'খেলা শুরু', () => { G.paused = false; G.started = true; AUD.started = true; AUD.ctx.resume(); lockPointer(); toast('পিছনেই তোমার পুলিশের গাড়ি — কাছে গিয়ে [F] চাপো'); });
   let last = performance.now();
-  renderer.setAnimationLoop(() => { const now = performance.now(); const dt = Math.min(.05, (now - last) / 1000); last = now; G.dt = dt;
-    PERF.frames = (PERF.frames || 0) + 1; if (!G.paused) gameStep(dt); PT('hmap', () => updateHeightMap());
+  renderer.setAnimationLoop(() => { const now = performance.now(); if (window.SPIKES && PERF.lastEnd) { const gap = now - PERF.lastEnd; } const dt = Math.min(.05, (now - last) / 1000); last = now; G.dt = dt;
+    PERF.frames = (PERF.frames || 0) + 1; if (!G.paused) gameStep(dt);
     PT('updateCamera', () => updateCamera(dt)); if (window.CAMO) { camera.position.copy(CAMO.p); camera.lookAt(CAMO.t); } PT('updateEnv', () => updateEnv(dt)); PT('lampLights', () => lampLights(dt)); PT('updateRain', () => updateRain(G.paused ? 0 : dt)); PT('updateAmbience', () => updateAmbience()); PT('AUD.tickLoops', () => AUD.tickLoops(dt)); PT('updateHUD', () => updateHUD(dt));
     if (ENV.bloom) ENV.bloom.strength = .12 + G.nightF * .45;
-    PT('composer.render', () => { if (ENV.bloom && G.q !== 'low' && G.nightF > .15) composer.render(); else renderer.render(scene, camera); }); AUTOQ(dt); });
+    PT('render', () => renderer.render(scene, camera)); AUTOQ(dt); { const ft = performance.now() - now; if (window.SPIKES) { SPIKES.push([Math.round(ft), G.mode, Math.round(PL.pos.x), Math.round(PL.pos.z)]); } } });
 }
 function gameStep(dt) { G.t += dt; G.hour = (G.hour + dt * G.daySpeed) % 24;
       if (G.mode === 'foot') PT('updatePlayerFoot', () => updatePlayerFoot(dt)); else if (G.mode === 'drive') PT('updateDriving', () => updateDriving(dt)); else PT('updateRide', () => updateRide(dt));
       PT('updateLights', () => updateLights(dt)); PT('updateTraffic', () => updateTraffic(dt)); PT('updatePeds', () => updatePeds(dt)); PT('updateCops', () => updateCops(dt)); PT('updateWanted', () => updateWanted(dt)); PT('updateRobbery', () => updateRobbery(dt)); PT('updateJobs', () => updateJobs(dt)); PT('updateDelivery', () => updateDelivery(dt)); PT('updateVitals', () => updateVitals(dt)); PT('updateTracers', () => updateTracers(dt));
-      STEP.trafT -= dt; if (STEP.trafT < 0) { STEP.trafT = .5; PT('spawnTraffic', () => spawnTraffic()); } STEP.strT -= dt; if (STREAM.job) PT('updateStreaming', () => updateStreaming()); if (STEP.strT < 0) { STEP.strT = .35; PT('updateStreaming', () => updateStreaming()); PT('updateCells', () => updateCells()); }
+      STEP.trafT -= dt; if (STEP.trafT < 0) { STEP.trafT = .5; PT('spawnTraffic', () => spawnTraffic()); } STEP.strT -= dt; if (STEP.strT < 0) { STEP.strT = .35; PT('updateStreaming', () => updateStreaming()); PT('updateCells', () => updateCells()); }
       STEP.saveT -= dt; if (STEP.saveT < 0) { STEP.saveT = 20; try { localStorage.setItem('bdp_save', JSON.stringify(saveState())); } catch (e) { } }
       if (G.waypoint && Math.hypot(G.waypoint.x - PL.pos.x, G.waypoint.z - PL.pos.z) < 15) { G.waypoint = null; ROUTE.pts = []; toast('গন্তব্যে পৌঁছেছ'); } else if (G.waypoint && G.t - (ROUTE.t || 0) > 6) planRoute(); }
 // auto quality: if the first seconds of play run slowly, drop to low settings without asking
