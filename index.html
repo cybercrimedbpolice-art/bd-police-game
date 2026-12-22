@@ -3090,6 +3090,19 @@ async function gameBoot() {
       <a href="https://fastboostingpoint.com" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-block;text-decoration:none;font-size:clamp(15px,2.8vw,19px);font-weight:800;color:#fff;background:linear-gradient(180deg,#3fa2ff,#1561d6);border:1px solid #8fd0ff;border-radius:999px;padding:9px 28px;box-shadow:0 0 18px rgba(63,162,255,.6)">🌐 ভিজিট করুন: fastboostingpoint.com</a>
     </div></div></div>`);
   document.body.append(LD); let pct = 0, shown = 0;
+  // which graphics chip is the browser really using? (Chrome has its own setting, separate from games like GTA/Valorant)
+  { let gpu = ''; try { const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { }
+    window.__gpu = gpu; const soft = /swiftshader|basic render|llvmpipe|software|microsoft basic/i.test(gpu), igpu = /radeon\(tm\) graphics|vega|intel|uhd|iris/i.test(gpu) && !/nvidia|geforce|rtx|gtx|rx ?\d{3,4}/i.test(gpu);
+    if ((soft || igpu) && !(navigator.webdriver && !/gpucheck/.test(location.search))) { await new Promise(res => { const W = el(`<div style="position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;font-family:inherit"><div style="max-width:620px;background:#1b2330;border:2px solid #ff7043;border-radius:14px;padding:20px 24px;color:#fff;line-height:1.65;font-size:16px">
+      <div style="font-size:22px;font-weight:700;color:#ffab91;margin-bottom:8px">⚠️ ব্রাউজার আপনার আসল গ্রাফিক্স কার্ড ব্যবহার করছে না</div>
+      <div>ব্রাউজার এখন ব্যবহার করছে: <b style="color:#ffd54f">${gpu || 'অজানা'}</b></div>
+      <div style="margin-top:8px">${soft ? 'Hardware acceleration বন্ধ আছে, তাই পুরো গেম প্রসেসর দিয়ে চলবে আর পিসি হ্যাং হবে। GTA/Valorant ঠিক চললেও ব্রাউজারের সেটিং আলাদা।' : 'ব্রাউজার প্রসেসরের ভেতরের ছোট গ্রাফিক্স চিপ ব্যবহার করছে, আপনার GTX কার্ড না।'}</div>
+      <div style="margin-top:10px;font-weight:700">ঠিক করার উপায়:</div>
+      <div>১) Chrome → Settings → System → <b>"Use graphics acceleration when available"</b> চালু করে Chrome রিস্টার্ট দিন।</div>
+      <div>২) Windows → Settings → System → Display → <b>Graphics</b> → Chrome বেছে নিন → <b>High performance</b> দিন, তারপর Chrome রিস্টার্ট।</div>
+      <div>৩) মনিটরের তার গ্রাফিক্স কার্ডের পোর্টে লাগানো আছে কিনা দেখুন (মাদারবোর্ডের পোর্টে না)।</div>
+      <div style="text-align:center;margin-top:14px"><button id="gpuok" style="font:inherit;font-size:16px;padding:8px 22px;border-radius:8px;border:0;background:#546e7a;color:#fff;cursor:pointer">তবুও চালাও (হালকা মোডে)</button></div></div></div>`);
+      document.body.append(W); W.querySelector('#gpuok').onclick = () => { W.remove(); G.q = 'low'; res(); }; }); } }
   // funny lines instead of technical messages; they change as the percentage climbs
   const FUN = [[0, 'একটু অপেক্ষা করেন… চা টা শেষ করেন ☕'], [8, 'ভালো জিনিসের জন্য তো অপেক্ষা করতেই হয় 😌'], [16, 'ঢাকার জ্যাম তো, একটু সময় লাগবেই 🚗🚌🛺'],
     [25, 'রিকশাওয়ালা মামা ভাড়া নিয়ে দরদাম করতেছে… 🛺'], [34, 'থানার ওসি সাহেব চেয়ারে বসতেছেন 👮'], [43, 'কি, ধৈর্য কুলাচ্ছে না? 😅'],
