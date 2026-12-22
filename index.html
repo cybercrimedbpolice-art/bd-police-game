@@ -2059,7 +2059,7 @@ if (SCENE === 81 || SCENE === 82) {
 const G = { t: 0, dt: 0, hour: 7.2, daySpeed: 1 / 120, money: 12500, due: 0, health: 100, hunger: 92, armor: 40,
   stars: 0, crimes: [], heat: 0, lastSeen: 0, mode: 'foot', veh: null, camMode: 0, yaw: Math.PI, pitch: -.12,
   rain: 0, rainTarget: 0, nightF: 0, keys: {}, mouse: { l: false, r: false }, paused: true, phone: false, map: false,
-  job: null, mission: null, robbery: null, waypoint: null, weapon: 1, q: new URLSearchParams(location.search).get('q') || (() => { try { return localStorage.getItem('bdp_q'); } catch (e) { return null; } })() || 'high' };
+  job: null, mission: null, robbery: null, waypoint: null, weapon: 1, q: new URLSearchParams(location.search).get('q') || (() => { try { return localStorage.getItem('bdp_q'); } catch (e) { return null; } })() || ((matchMedia('(pointer: coarse)').matches || (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4) ? 'low' : 'high') };
 window.G = G;
 const GV = new THREE.Vector3(), GV2 = new THREE.Vector3(), UP3 = new THREE.Vector3(0, 1, 0);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -2205,7 +2205,7 @@ function* buildChunkNearGen(C) { const root = new THREE.Group(); root.visible = 
       const pool = glowDisc(B.w * .9, 5, 0xffd9a0, .55); pool.position.set(0, .1, B.d / 2 + 2.2); g.add(pool); userPosters(g, B.w, B.d); }
     finally { scene.add = add0; } yield 1; }
   const hum = []; root.traverse(o => { if (o.isGroup && o.children.some(c => c.isSkinnedMesh || c.children?.some(d => d.isSkinnedMesh))) hum.push(o); }); hum.forEach((h, i) => { if (i % 2) h.removeFromParent(); else h.traverse(o => o.castShadow = false); });
-  tagNight(root); yield 1; compactGroups(root); mergeStatic(root); enableCulling(root); _lastNight = -1; return root; }
+  tagNight(root); yield 1; bakeSkinned(root); compactGroups(root); mergeStatic(root); enableCulling(root); _lastNight = -1; return root; }
 function buildChunkNear(C) { const it = buildChunkNearGen(C); let r; do { r = it.next(); } while (!r.done); r.value.visible = true; return r.value; }
 function disposeTree(o) { const ms = new Set(); o.traverse(m => { if (m.isSkinnedMesh && m.skeleton) m.skeleton.dispose(); if (m.geometry && !m.isSkinnedMesh) m.geometry.dispose(); if (m.material) [].concat(m.material).forEach(x => ms.add(x)); }); o.removeFromParent(); if (ms.size) { NIGHT.emi = NIGHT.emi.filter(e => !ms.has(e[0])); NIGHT.add = NIGHT.add.filter(e => !ms.has(e[0])); } }
 // near chunks are built a few buildings per frame (no freeze) and kept in a cache when you walk away
@@ -2376,6 +2376,31 @@ function slimCharacter(root) { const kill = [], sk = []; root.traverse(m => { if
   const s = m.skeleton; const hit = sk.find(q => q.bones.length === s.bones.length && q.bones.every((b, i) => b === s.bones[i]) && q.boneInverses.every((M, i) => M.equals(s.boneInverses[i])));
   if (hit && hit !== s) { m.bind(hit, m.bindMatrix); s.dispose(); } else if (!hit) sk.push(s); });
   kill.forEach(m => { if (m.skeleton) m.skeleton.dispose(); m.removeFromParent(); }); return sk.length; }
+
+// static (non-moving) characters: freeze their pose into plain meshes and delete their skeletons.
+// 600k+ bones were being walked every frame for people who never move.
+function bakeSkinned(root, skip) { root.updateMatrixWorld(true); const list = []; root.traverse(m => { if (m.isSkinnedMesh) list.push(m); });
+  const K = new THREE.Matrix4(), tmp = new THREE.Matrix4(); let n = 0;
+  for (const m of list) { let q = m, bad = false; while (q) { if (skip && skip.has(q)) { bad = true; break; } q = q.parent; } if (bad) continue;
+    if (!m.visible) { m.removeFromParent(); continue; }
+    const sk = m.skeleton, g = m.geometry, pos = g.attributes.position, nor = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight; if (!sk || !pos || !si || !sw) continue;
+    const bmi = m.bindMode === 'attached' ? tmp.copy(m.matrixWorld).invert() : m.bindMatrixInverse; const NB = sk.bones.length, KM = new Float32Array(NB * 16);
+    for (let j = 0; j < NB; j++) { const b = sk.bones[j]; if (!b) { new THREE.Matrix4().toArray(KM, j * 16); continue; } K.multiplyMatrices(bmi, b.matrixWorld).multiply(sk.boneInverses[j]).multiply(m.bindMatrix); K.toArray(KM, j * 16); }
+    const N = pos.count, P = new Float32Array(N * 3), NN = nor ? new Float32Array(N * 3) : null, e = new Float32Array(16);
+    for (let i = 0; i < N; i++) { e.fill(0); for (let k = 0; k < 4; k++) { const w = sw.getComponent(i, k); if (!w) continue; const o = si.getComponent(i, k) * 16; for (let c = 0; c < 16; c++) e[c] += w * KM[o + c]; }
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); P[i * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]; P[i * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; P[i * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      if (NN) { const a = nor.getX(i), b = nor.getY(i), c = nor.getZ(i); let u = e[0] * a + e[4] * b + e[8] * c, v = e[1] * a + e[5] * b + e[9] * c, w = e[2] * a + e[6] * b + e[10] * c; const l = Math.hypot(u, v, w) || 1; NN[i * 3] = u / l; NN[i * 3 + 1] = v / l; NN[i * 3 + 2] = w / l; } }
+    const ng = new THREE.BufferGeometry(); ng.setAttribute('position', new THREE.BufferAttribute(P, 3)); if (NN) ng.setAttribute('normal', new THREE.BufferAttribute(NN, 3)); if (g.attributes.uv) ng.setAttribute('uv', g.attributes.uv); if (g.index) ng.setIndex(g.index); for (const gr of g.groups) ng.addGroup(gr.start, gr.count, gr.materialIndex);
+    ng.computeBoundingSphere(); ng.computeBoundingBox(); const mm = new THREE.Mesh(ng, m.material); mm.name = m.name; mm.position.copy(m.position); mm.quaternion.copy(m.quaternion); mm.scale.copy(m.scale); mm.castShadow = m.castShadow; mm.receiveShadow = m.receiveShadow; mm.userData = m.userData;
+    const par = m.parent; par.add(mm); m.removeFromParent(); n++; }
+  // delete the now-unused bone trees
+  const roots = []; root.traverse(o => { if (o.isBone && !(o.parent && o.parent.isBone)) { let q = o, bad = false; while (q) { if (skip && skip.has(q)) { bad = true; break; } q = q.parent; } if (!bad) roots.push(o); } });
+  let still = new Set(); root.traverse(o => { if (o.isSkinnedMesh) o.skeleton.bones.forEach(b => still.add(b)); });
+  for (const b of roots) { let used = false; b.traverse(x => { if (still.has(x)) used = true; }); if (!used) b.removeFromParent(); }
+  return n; }
+
+// static subtree: compute matrices once, then skip it entirely in every later frame
+const _noop = () => { }; function freezeTree(o) { o.updateMatrixWorld(true); o.matrixWorldAutoUpdate = false; o.updateMatrixWorld = _noop; }
 
 
 // =====================================================================
@@ -3037,7 +3062,15 @@ async function gameBoot() {
     <div style="font-size:56px;font-weight:700;letter-spacing:1px">ঢাকা পুলিশ</div><div style="font-size:22px;opacity:.85;margin-top:-4px">ওপেন ওয়ার্ল্ড • প্রথম খেলার ভার্সন</div>
     <div style="margin:34px auto 10px;width:420px;max-width:80vw;height:10px;background:#1d2a38;border-radius:6px;overflow:hidden"><i id="lbar" style="display:block;height:100%;width:2%;background:linear-gradient(90deg,#43a047,#c0ca33)"></i></div>
     <div id="lpct" style="font-size:44px;font-weight:700;color:#c0ca33;margin:4px 0">0%</div><div id="lmsg" style="font-size:19px;opacity:.9;transition:opacity .18s;min-height:28px">একটু অপেক্ষা করেন… চা টা শেষ করেন ☕</div><div id="ltip" style="margin-top:22px;font-size:16px;opacity:.7"></div>
-    <a href="https://fastboostingpoint.com" target="_blank" rel="noopener" style="display:block;margin:26px auto 0;width:min(640px,86vw);border-radius:14px;overflow:hidden;box-shadow:0 10px 34px rgba(0,0,0,.55);border:1px solid rgba(120,180,255,.35)"><img src="ads/fbp.jpg" alt="Sponsored by Fast Boosting Point" style="display:block;width:100%;height:auto"></a></div></div>`);
+    <div style="margin:22px auto 0;width:min(660px,90vw);border-radius:16px;padding:14px 18px 16px;background:radial-gradient(ellipse at 30% 0%,#1d4f9a 0%,#0b2350 55%,#071631 100%);border:1px solid rgba(120,180,255,.35);box-shadow:0 10px 34px rgba(0,0,0,.55);text-align:center;font-family:inherit">
+      <div style="font-size:11px;letter-spacing:5px;color:#b9d2ff;opacity:.85">— SPONSORED BY —</div>
+      <img src="ads/fbp_logo.png" alt="Fast Boosting Point" style="height:clamp(56px,11vw,92px);margin:6px auto 4px;display:block;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))">
+      <div style="font-size:clamp(17px,3.4vw,25px);font-weight:700;color:#fff;margin:2px 0 6px">এখন নিজের ফেসবুক পেজ নিজেই মনিটাইজ করুন!</div>
+      <div style="display:inline-block;font-size:clamp(13px,2.4vw,16px);font-weight:700;color:#ffd54a;background:rgba(40,120,255,.25);border:1px solid rgba(120,190,255,.5);border-radius:8px;padding:3px 14px">Fast Boosting Point-এর মাধ্যমে</div>
+      <div style="font-size:clamp(11px,2vw,13px);color:#dbe8ff;margin:9px 0 2px;line-height:1.6">ফেসবুক ফলোয়ার ও ওয়াচটাইম • ফেসবুক পেজ মনিটাইজেশন • ইউটিউব সাবস্ক্রাইবার ও ভিউ • টিকটক ও ইনস্টাগ্রাম সার্ভিস<br>সবচেয়ে কম দামে পাবেন • নিজের জন্য নিতে পারেন, চাইলে রিসেল করতে পারেন! • ১০০% সুপার ফাস্ট সার্ভিস</div>
+      <div style="font-size:12px;color:#b9d2ff;margin:6px 0 10px">পেমেন্ট: <b style="color:#ff5fa2">bKash</b> • <b style="color:#ff8a3d">নগদ</b> • <b style="color:#c48cff">রকেট</b> &nbsp;|&nbsp; WhatsApp: <b style="color:#6dff9c">01400547367</b></div>
+      <a href="https://fastboostingpoint.com" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-block;text-decoration:none;font-size:clamp(15px,2.8vw,19px);font-weight:800;color:#fff;background:linear-gradient(180deg,#3fa2ff,#1561d6);border:1px solid #8fd0ff;border-radius:999px;padding:9px 28px;box-shadow:0 0 18px rgba(63,162,255,.6)">🌐 ভিজিট করুন: fastboostingpoint.com</a>
+    </div></div></div>`);
   document.body.append(LD); let pct = 0, shown = 0;
   // funny lines instead of technical messages; they change as the percentage climbs
   const FUN = [[0, 'একটু অপেক্ষা করেন… চা টা শেষ করেন ☕'], [8, 'ভালো জিনিসের জন্য তো অপেক্ষা করতেই হয় 😌'], [16, 'ঢাকার জ্যাম তো, একটু সময় লাগবেই 🚗🚌🛺'],
@@ -3062,6 +3095,7 @@ async function gameBoot() {
   await buildWorld({ night: true, fx: 0, fz: 0, detailR: 0 }); clearInterval(tick);
   // remove the fixed night lights from the picture-builder (we light lamps near the player instead)
   const fixed = []; scene.traverse(o => { if (o.isPointLight && !o.parent?.isGroup) fixed.push(o); }); fixed.forEach(l => l.removeFromParent());
+  { const skip = new Set([PL.A && PL.A.root, ...PEDS.map(a => a.root), ...COPS.map(a => a.root)].filter(Boolean)); bakeSkinned(scene, skip); }
   tagNight(scene); compactGroups(scene); scene.traverse(o => { if (o.isInstancedMesh && o.count > 8) o.geometry = simplifyGeo(o.geometry, .3, .02, 400); }); splitInstances(); enableCulling(scene); shrinkSceneTextures(scene); scene.traverse(o => { if (o.isInstancedMesh) o.castShadow = false; });
   await step(74, 'ধাক্কা লাগার দেয়াল আর রাস্তার নিয়ম…'); buildCollision(); buildNav(); buildTrafficLights();
   await step(78, 'ম্যাপ আঁকা হচ্ছে…');  setupHeightMap(); renderMapImage();
@@ -3073,19 +3107,28 @@ async function gameBoot() {
   await step(84, 'দোকানপাট আর পোস্টার…'); { const all = [...STREAM.chunks.values()]; let i = 0; for (const C of all) { if (!C.near) { C.near = buildChunkNear(C); C.near.visible = false; } i++; pct = Math.max(pct, 84 + Math.round(6 * i / all.length)); if (i % 3 === 0) await new Promise(r => setTimeout(r, 0)); } updateStreaming(); }
   await step(90, 'মাটির উচ্চতা মাপা হচ্ছে…'); buildStaticHeightMap();
   await step(92, 'গাড়ি আর মানুষ রাস্তায় নামছে…'); for (let k = 0; k < 10; k++) await spawnTraffic(); for (let k = 0; k < 12; k++) await spawnPed();
+  await step(93, 'শহর হালকা করা হচ্ছে…');
+  { const skip = new Set([PL.A && PL.A.root, ...PEDS.map(a => a.root), ...COPS.map(a => a.root)].filter(Boolean)); await new Promise(r => setTimeout(r, 50)); bakeSkinned(scene, skip);
+    for (const C of STREAM.chunks.values()) if (C.near) { mergeStatic(C.near); enableCulling(C.near); freezeTree(C.near); } }
   await step(96, 'গ্রাফিক্স প্রস্তুত হচ্ছে…'); lampLights(0); await warmUpGPU();
   await audP; await step(100, 'তৈরি!'); while (shown < 100) { showPct(); await new Promise(r => setTimeout(r, 12)); } clearInterval(ldTick);
   // post FX (bloom) for lamps and windows at night
   ENV.bloom = null; // no post-processing: lamps glow through emissive materials + glow sprites
   setupInput(); updateEnv(0); updateCamera(0);
-  LD.remove(); window.__ready = true; window.DBG = { slimCharacter, TRAF, PEDMAX, THREE, SIMP, camera, STREAMX: () => ({ STREAM, buildChunkNear, dhakaBuilding, mergeStatic, compactGroups, tagNight }), spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); PT('updateCamera', () => updateCamera(dt)); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
+  // freeze everything that never moves (checked over 5 s of real play), so its matrices are not recomputed every frame
+  { const snap = new Map(); const hash = c => { let h = 0; c.traverse(o => { const e = o.matrix.elements; o.updateMatrix(); for (let i = 12; i < 15; i++) h = (h * 31 + Math.round(e[i] * 100)) | 0; h = (h * 31 + Math.round((o.quaternion.x + o.quaternion.y * 3 + o.quaternion.w * 7) * 1000)) | 0; }); return h; };
+    const dyn = () => new Set([...VEH.map(v => v.obj), ...PEDS.map(a => a.root), ...COPS.map(a => a.root), PL.A && PL.A.root, camera].filter(Boolean));
+    setTimeout(() => { const d = dyn(); for (const c of scene.children) if (!d.has(c) && !c.isLight && c.matrixWorldAutoUpdate) snap.set(c, hash(c)); }, 3000);
+    setTimeout(() => { const d = dyn(); let n = 0; for (const [c, h] of snap) if (c.parent === scene && !d.has(c) && hash(c) === h) { freezeTree(c); n++; } window.__frozen = n; }, 8000); }
+  scene.matrixAutoUpdate = false; scene.updateMatrix(); // the scene root never moves; otherwise it forces a full-tree recompute each frame
+  LD.remove(); window.__ready = true; window.DBG = { STREAM, bakeSkinned, COPS_: COPS, slimCharacter, TRAF, PEDMAX, THREE, SIMP, camera, STREAMX: () => ({ STREAM, buildChunkNear, dhakaBuilding, mergeStatic, compactGroups, tagNight }), spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); PT('updateCamera', () => updateCamera(dt)); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
   showScreen('ঢাকা পুলিশ — ওপেন ওয়ার্ল্ড', `<p style="font-size:16px;opacity:.9">তুমি মিরপুর মডেল থানার একজন পুলিশ অফিসার। সামনে তোমার পুলিশের গাড়ি। পুরো শহর, ব্রিজ, নদী আর গ্রাম ঘুরে দেখো।</p>${HELP_HTML}<p style="font-size:13px;opacity:.7">শব্দ: Mixkit (ফ্রি লাইসেন্স) • ভয়েস: তোমার রেকর্ডিং • মডেল: তোমার দেওয়া (মডেলের মূল নির্মাতাদের কৃতজ্ঞতা)</p>`, 'খেলা শুরু', () => { G.paused = false; G.started = true; AUD.started = true; AUD.ctx.resume(); lockPointer(); toast('পিছনেই তোমার পুলিশের গাড়ি — কাছে গিয়ে [F] চাপো'); });
   let last = performance.now();
   renderer.setAnimationLoop(() => { const now = performance.now(); if (window.SPIKES && PERF.lastEnd) { const gap = now - PERF.lastEnd; } const dt = Math.min(.05, (now - last) / 1000); last = now; G.dt = dt;
     PERF.frames = (PERF.frames || 0) + 1; if (!G.paused) gameStep(dt);
     PT('updateCamera', () => updateCamera(dt)); if (window.CAMO) { camera.position.copy(CAMO.p); camera.lookAt(CAMO.t); } PT('updateEnv', () => updateEnv(dt)); PT('lampLights', () => lampLights(dt)); PT('updateRain', () => updateRain(G.paused ? 0 : dt)); PT('updateAmbience', () => updateAmbience()); PT('AUD.tickLoops', () => AUD.tickLoops(dt)); PT('updateHUD', () => updateHUD(dt));
     if (ENV.bloom) ENV.bloom.strength = .12 + G.nightF * .45;
-    PT('render', () => renderer.render(scene, camera)); AUTOQ(dt); { const ft = performance.now() - now; if (window.SPIKES) { SPIKES.push([Math.round(ft), G.mode, Math.round(PL.pos.x), Math.round(PL.pos.z)]); } } });
+    renderer.shadowMap.autoUpdate = false; if ((G._fr = (G._fr || 0) + 1) % 3 === 0 || G._fr < 5) renderer.shadowMap.needsUpdate = true; PT('render', () => renderer.render(scene, camera)); AUTOQ(dt); { const ft = performance.now() - now; if (window.SPIKES) { SPIKES.push([Math.round(ft), G.mode, Math.round(PL.pos.x), Math.round(PL.pos.z)]); } } });
 }
 function gameStep(dt) { G.t += dt; G.hour = (G.hour + dt * G.daySpeed) % 24;
       if (G.mode === 'foot') PT('updatePlayerFoot', () => updatePlayerFoot(dt)); else if (G.mode === 'drive') PT('updateDriving', () => updateDriving(dt)); else PT('updateRide', () => updateRide(dt));
