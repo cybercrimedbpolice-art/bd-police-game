@@ -2428,7 +2428,7 @@ const VKIND = {
   cop: { L: 5.4, W: 2.0, maxV: 36, acc: 9, off: 0, siren: true, make: (x, z, h, o) => copCar(x, z, h, { lights: o.lights }) },
   bus: { L: 11.2, W: 2.5, maxV: 22, acc: 3.6, off: 0, make: (x, z, h, o) => hinoBusW(x, z, h, { livery: o.livery || rpick(['ak', 'robi']) }) },
   truck: { L: 8.2, W: 2.4, maxV: 20, acc: 3.2, off: Math.PI, make: (x, z, h, o) => truckT(x, z, h + Math.PI, { cab: rpick(['#2e7d32', '#1565c0', '#c62828', '#f9a825']) }) },
-  rick: { L: 2.75, W: 1.2, maxV: 7, acc: 2.2, off: Math.PI, make: (x, z, h, o) => rickshawC(x, z, h + Math.PI, { puller: o.puller !== false }) },
+  rick: { L: 2.75, W: 1.2, maxV: 7, acc: 2.2, off: 0, make: (x, z, h, o) => rickshawC(x, z, h + Math.PI, { puller: o.puller !== false, pullerClip: 'walk' }) },
   bike: { L: 2.0, W: .8, maxV: 32, acc: 9, off: 0, make: (x, z, h, o) => motorbike(x, z, h) },
   amb: { L: 5.0, W: 2.0, maxV: 30, acc: 6, off: 0, siren: true, make: (x, z, h, o) => ambulance(x, z, h, { lights: o.lights }) },
   cng: { L: 2.6, W: 1.4, maxV: 16, acc: 4, off: 0, make: (x, z, h, o) => cng(x, z, h) } };
@@ -2669,7 +2669,7 @@ async function enterVehicle(V) { if (V.police && V.lightsOn && !V.mine && G.job 
     const exitP = V.pos.clone().add(new THREE.Vector3(Math.cos(V.head) * (V.K.W / 2 + .8), 0, -Math.sin(V.head) * (V.K.W / 2 + .8)));
     if (V.kind === 'rick' || V.kind === 'bike') { const p = pullerOf(V); if (p) p.visible = false; }
     V.driver = false; spawnPed({ pos: exitP, state: 'flee' }).then(A => { if (!A) return; A.from = V.pos.clone(); A.fleeT = 9; A.state = 'flee'; voiceFrom(A.pos, V.kind === 'rick' ? rpick(['B7', 'C1']) : rpick(['A1', 'A3', 'W8']), V.kind === 'rick' ? 'রিকশাওয়ালা' : 'ড্রাইভার', A); });
-    if (G.job === 'police') toast('পুলিশ ডিউটি: গাড়ি রিকুইজিশন করা হলো'); else addCrime('steal'); }
+    if (G.job === 'police') toast('পুলিশ ডিউটি: গাড়ি রিকুইজিশন করা হলো'); else { const near = (x, z) => Math.hypot(x - PL.pos.x, z - PL.pos.z) < 45; if (VEH.some(c => c.police && !c.mine && near(c.pos.x, c.pos.z)) || COPS.some(a => a.alive && near(a.pos.x, a.pos.z))) addCrime('steal'); } }
   if (V.kind === 'rick' || V.kind === 'bike') { const p = pullerOf(V); if (p) p.visible = false; }
   V.ai = null; V.task = null; V.parked = false; V.mine = true; V.keep = true; G.veh = V; G.mode = 'drive'; if (G.veh && G.veh.siren) setTimeout(() => AUD.attachLoop(G.veh, 'siren', .5), 0); PL.A.root.visible = false; G.lastCar = V; AUD.engine(true, V);
   ghint(V.kind === 'bus' ? 'বাস চালাচ্ছ • [F] নামো • [H] হর্ন' : '[W/S] চালাও • [A/D] স্টিয়ারিং • [Space] ব্রেক • [H] হর্ন • [Q] সাইরেন • [F] নামো', 4); }
@@ -2813,7 +2813,7 @@ const CHAT_IDS = () => ['J1', 'J2', 'J4', 'J5', 'J6', 'J7', 'J8', 'J9', 'J10', '
 // ---------------- audio ----------------
 const AUD = { buf: {}, voice: {}, loops: {}, att: new Map(), ready: false,
   async init() { this.L = new THREE.AudioListener(); camera.add(this.L); this.ctx = this.L.context; const ld = new THREE.AudioLoader();
-    const files = ['police_siren_loop', 'police_siren2', 'siren_arrive', 'machine_hum', 'river_amb', 'rain_loop', 'crowd_market', 'birds', 'thunder', 'city_traffic', 'crowd_shop', 'night_crickets', 'gun_shot', 'gun_empty', 'siren_pass1', 'siren_pass2', 'siren_interior', 'disp_baker', 'disp_bolo', 'disp_armed', 'disp_allunits', 'radio_chatter'];
+    const files = ['police_siren_loop', 'police_siren2', 'siren_arrive', 'machine_hum', 'river_amb', 'rain_loop', 'crowd_market', 'birds', 'thunder', 'city_traffic', 'crowd_shop', 'night_crickets', 'gun_shot', 'gun_empty'];
     const p = files.map(f => ld.loadAsync('sfx/' + f + '.mp3').then(b => this.buf[f] = b).catch(() => { }));
     p.push(fetch('sfx/voice/voice.json').then(r => r.json()).then(j => Promise.all(Object.keys(j).map(id => ld.loadAsync('sfx/voice/' + id + '.mp3').then(b => this.voice[id] = b).catch(() => { }))).catch(() => { })));
     await Promise.all(p); this.ready = true; },
@@ -3110,7 +3110,13 @@ async function gameBoot() {
   await step(93, 'শহর হালকা করা হচ্ছে…');
   { const skip = new Set([PL.A && PL.A.root, ...PEDS.map(a => a.root), ...COPS.map(a => a.root)].filter(Boolean)); await new Promise(r => setTimeout(r, 50)); bakeSkinned(scene, skip);
     for (const C of STREAM.chunks.values()) if (C.near) { mergeStatic(C.near); enableCulling(C.near); freezeTree(C.near); } }
+  // prepare every vehicle / character type now, so nothing freezes the game the first time it appears on the road
+  await step(94, 'গাড়ি আর মানুষ প্রস্তুত হচ্ছে…'); const WARM = [];
+  for (const [k, o] of [['car', {}], ['car', { model: 'suv' }], ['car', { model: 'beetle' }], ['cop', {}], ['cop', { lights: true }], ['bus', { livery: 'ak' }], ['bus', { livery: 'robi' }], ['truck', {}], ['rick', {}], ['bike', {}], ['amb', { lights: true }], ['cng', {}]]) {
+    try { const V = await spawnVeh(k, 0, -40 - WARM.length * 12, 0, o); if (V) { V.parked = true; V.keep = true; WARM.push(['v', V]); } } catch (e) { console.warn('warm', k, e); } pct = Math.max(pct, 94 + Math.round(WARM.length / 7)); }
+  for (const role of ['police', 'civ']) { try { const A = await actor(role, { x: 3, z: -40, h: 0 }); if (A) WARM.push(['a', A]); } catch (e) { } }
   await step(96, 'গ্রাফিক্স প্রস্তুত হচ্ছে…'); lampLights(0); await warmUpGPU();
+  for (const [t, X] of WARM) { if (t === 'v') removeVeh(X); else { const i = PEDS.indexOf(X); if (i >= 0) PEDS.splice(i, 1); const j = COPS.indexOf(X); if (j >= 0) COPS.splice(j, 1); disposeTree(X.root); } }
   await audP; await step(100, 'তৈরি!'); while (shown < 100) { showPct(); await new Promise(r => setTimeout(r, 12)); } clearInterval(ldTick);
   // post FX (bloom) for lamps and windows at night
   ENV.bloom = null; // no post-processing: lamps glow through emissive materials + glow sprites
@@ -3121,6 +3127,10 @@ async function gameBoot() {
     setTimeout(() => { const d = dyn(); for (const c of scene.children) if (!d.has(c) && !c.isLight && c.matrixWorldAutoUpdate) snap.set(c, hash(c)); }, 3000);
     setTimeout(() => { const d = dyn(); let n = 0; for (const [c, h] of snap) if (c.parent === scene && !d.has(c) && hash(c) === h) { freezeTree(c); n++; } window.__frozen = n; }, 8000); }
   scene.matrixAutoUpdate = false; scene.updateMatrix(); // the scene root never moves; otherwise it forces a full-tree recompute each frame
+  { const el = document.createElement('div'); el.id = 'fpsbox'; el.style.cssText = 'position:fixed;top:6px;right:8px;z-index:50;font:12px/1.35 monospace;color:#fff;background:rgba(0,0,0,.55);padding:4px 8px;border-radius:6px;pointer-events:none;white-space:pre;text-align:right'; document.body.appendChild(el);
+    let gpu = ''; try { const gl = renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); gpu = String(gpu).replace(/ANGLE \(|\)$|Direct3D11|vs_5_0 ps_5_0|, D3D11/g, '').slice(0, 48); } catch (e) { }
+    let n = 0, t0 = performance.now(), worst = 0, last = t0; const tick = () => { const now = performance.now(); worst = Math.max(worst, now - last); last = now; n++; if (now - t0 > 500) { const ri = renderer.info.render; el.textContent = `FPS ${Math.round(n * 1000 / (now - t0))}  (সবচেয়ে ধীর ফ্রেম ${Math.round(worst)}ms)\ncalls ${ri.calls}  tris ${Math.round(ri.triangles / 1000)}k  q:${G.q}\n${gpu}`; n = 0; t0 = now; worst = 0; } requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+    addEventListener('keydown', e => { if (e.code === 'F3') { e.preventDefault(); el.style.display = el.style.display === 'none' ? 'block' : 'none'; } }); }
   LD.remove(); window.__ready = true; window.DBG = { STREAM, bakeSkinned, COPS_: COPS, slimCharacter, TRAF, PEDMAX, THREE, SIMP, camera, STREAMX: () => ({ STREAM, buildChunkNear, dhakaBuilding, mergeStatic, compactGroups, tagNight }), spawnPed, spawnVeh, HMAP, heightAt, updateHeightMap, step: async (n, dt = .05) => { for (let i = 0; i < n; i++) { gameStep(dt); updateHeightMap(); PT('updateCamera', () => updateCamera(dt)); if (i % 20 === 0) await new Promise(r => setTimeout(r, 0)); } }, VEH, PEDS, PL, renderer, scene, camera, G, COPS, W6, TLS, STREAM, onKey, enterVehicle, nearestVeh, startRobbery, startJob, openPhone, openMap, PHONE, addCrime, MAP };
   showScreen('ঢাকা পুলিশ — ওপেন ওয়ার্ল্ড', `<p style="font-size:16px;opacity:.9">তুমি মিরপুর মডেল থানার একজন পুলিশ অফিসার। সামনে তোমার পুলিশের গাড়ি। পুরো শহর, ব্রিজ, নদী আর গ্রাম ঘুরে দেখো।</p>${HELP_HTML}<p style="font-size:13px;opacity:.7">শব্দ: Mixkit (ফ্রি লাইসেন্স) • ভয়েস: তোমার রেকর্ডিং • মডেল: তোমার দেওয়া (মডেলের মূল নির্মাতাদের কৃতজ্ঞতা)</p>`, 'খেলা শুরু', () => { G.paused = false; G.started = true; AUD.started = true; AUD.ctx.resume(); lockPointer(); toast('পিছনেই তোমার পুলিশের গাড়ি — কাছে গিয়ে [F] চাপো'); });
   let last = performance.now();
